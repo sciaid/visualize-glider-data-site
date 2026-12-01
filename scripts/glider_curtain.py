@@ -166,6 +166,9 @@ def load(path, var_names, profile_step, bathy=None, echo_dir=None):
     echo = echo_block(name, echo_dir, t[idx], lat[idx], lon[idx], lat0, lon0, kx)
     if echo:
         data["echo"] = echo
+    mem = echo_memory(name, echo_dir)
+    if mem:
+        data["echoMemory"] = mem
     grids = bathy if isinstance(bathy, (list, tuple)) else ([bathy] if bathy is not None else [])
     grid = pick_bathy(grids, lat[idx], lon[idx]) if grids else None
     if grid is not None:
@@ -199,6 +202,25 @@ def echo_file(name, echo_dir=None):
     return p if p.exists() else None
 
 
+def echo_memory(name, echo_dir=None):
+    """Storage used on the echosounder (mem_* in echo/<name>_echo.nc), also for instruments that
+    send no processed echo profiles. Shown in the Echosounder panel as a "still recording" check."""
+    p = echo_file(name, echo_dir)
+    if p is None:
+        return None
+    with netCDF4.Dataset(p) as e:
+        if "mem_used" not in e.variables:
+            return None
+        mt, mu, mtot = _f(e["mem_time"]), _f(e["mem_used"]), _f(e["mem_total"])
+        est = _f(e["mem_time_estimated"]) if "mem_time_estimated" in e.variables else np.zeros(mt.size)
+        meta = {k: str(getattr(e, k)) for k in ("instrument", "instrument_serial_number") if hasattr(e, k)}
+    ok = np.isfinite(mt) & np.isfinite(mu)
+    if not ok.any():
+        return None
+    return {"time": [int(x) for x in mt[ok]], "usedGB": [round(float(x) / 1e9, 4) for x in mu[ok]],
+            "totalGB": round(float(np.nanmax(mtot)) / 1e9, 2), "estimated": [int(x) for x in est[ok]], "meta": meta}
+
+
 def echo_block(name, echo_dir, t, lat, lon, lat0, lon0, kx, max_gap=6 * 3600):
     """Echosounder layer from echo/<name>_echo.nc (echo_ad2.py): its own profile axis, placed by
     interpolating in time along this deployment's track (the same positions as the curtain)."""
@@ -206,6 +228,9 @@ def echo_block(name, echo_dir, t, lat, lon, lat0, lon0, kx, max_gap=6 * 3600):
     if p is None:
         return None
     e = netCDF4.Dataset(p)
+    if "time" not in e.variables or e.dimensions["time"].size == 0:     # memory reports only
+        e.close()
+        return None
     te = _f(e["time"]); ze = _f(e["depth"])
     keep = np.isfinite(te) & (te >= t[0] - max_gap) & (te <= t[-1] + max_gap)
     if not keep.any():
@@ -241,12 +266,6 @@ def echo_block(name, echo_dir, t, lat, lon, lat0, lon0, kx, max_gap=6 * 3600):
         "file": p.name,
         "vars": [],
     }
-    if "mem_used" in e.variables:                             # storage used, for the "still recording" check
-        mt, mu, mtot = _f(e["mem_time"]), _f(e["mem_used"]), _f(e["mem_total"])
-        est = _f(e["mem_time_estimated"]) if "mem_time_estimated" in e.variables else np.zeros(mt.size)
-        ok = np.isfinite(mt) & np.isfinite(mu)
-        out["memory"] = {"time": [int(x) for x in mt[ok]], "usedGB": [round(float(x) / 1e9, 4) for x in mu[ok]],
-                         "totalGB": round(float(np.nanmax(mtot)) / 1e9, 2), "estimated": [int(x) for x in est[ok]]}
     for v, (label, a, var) in arrs.items():
         out["vars"].append({"name": v, "label": label, "units": "dB", "cmap": "blues", "log": False,
                             "range": rng, "logRange": rng, "data": _b64(a[:nd]),
@@ -896,8 +915,13 @@ __PLOTLY__
     b.onclick = () => { st.v = i; syncControls(); draw(); };
     varsEl.appendChild(b);
   });
+  if (E || D.echoMemory) document.getElementById('echoCtl').style.display = '';
+  if (!E && D.echoMemory) {
+    const m = D.echoMemory.meta || {};
+    document.getElementById('echoNote').innerHTML = 'No processed echo profiles received yet; the instrument records raw data on board.' +
+      (m.instrument ? `<br>${m.instrument}${m.instrument_serial_number ? ' SN ' + m.instrument_serial_number : ''}` : '');
+  }
   if (E) {
-    document.getElementById('echoCtl').style.display = '';
     const ev = document.getElementById('evars');
     E.vars.forEach((v, j) => {
       const b = document.createElement('button'), i = D.vars.length + j;
@@ -912,8 +936,10 @@ __PLOTLY__
       (m.calibration_date ? ` · calibrated Sv (${m.calibration_source || 'calibration'} ${m.calibration_date})` : '') +
       (m.instrument ? `<br>${m.instrument}${m.instrument_serial_number ? ' SN ' + m.instrument_serial_number : ''}` : '') +
       '<br>Placed along the glider track by time.';
+  }
+  {
     // Storage used on the echosounder: it should keep growing while it records raw data
-    const M = D.echo.memory;
+    const M = D.echoMemory;
     if (M && M.time.length) {
       const n = M.time.length, last = n - 1, STALL_H = 12;
       let ref = -1; for (let q = last; q >= 0; q--) if (M.time[q] <= M.time[last] - STALL_H * 3600) { ref = q; break; }
