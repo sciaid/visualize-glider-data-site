@@ -96,6 +96,14 @@ used.
   bins well above it. The readout gives both frequencies, their difference, and the nearest
   CTD profile's values at that depth.
 
+**Is it still recording?** Besides the processed profiles, the `.ad2` files carry the
+instrument's storage status (`RECSTAT`): memory used is the card's capacity minus its free space.
+It should rise with every report while the echosounder records raw data. The Echosounder panel
+shows memory used, a ✓ when it has grown over the last 12 h of reports (⚠ when it has not), the
+average rate, and a small plot over the deployment. The status has no time stamp of its own: each
+report is dated by the newest echo profile in the same file, or between neighbouring files (open
+markers).
+
 ## Derived quantities
 
 **Mixed-layer depth** — the depth where σθ first exceeds its value at 10 m by

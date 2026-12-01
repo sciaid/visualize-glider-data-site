@@ -241,6 +241,12 @@ def echo_block(name, echo_dir, t, lat, lon, lat0, lon0, kx, max_gap=6 * 3600):
         "file": p.name,
         "vars": [],
     }
+    if "mem_used" in e.variables:                             # storage used, for the "still recording" check
+        mt, mu, mtot = _f(e["mem_time"]), _f(e["mem_used"]), _f(e["mem_total"])
+        est = _f(e["mem_time_estimated"]) if "mem_time_estimated" in e.variables else np.zeros(mt.size)
+        ok = np.isfinite(mt) & np.isfinite(mu)
+        out["memory"] = {"time": [int(x) for x in mt[ok]], "usedGB": [round(float(x) / 1e9, 4) for x in mu[ok]],
+                         "totalGB": round(float(np.nanmax(mtot)) / 1e9, 2), "estimated": [int(x) for x in est[ok]]}
     for v, (label, a, var) in arrs.items():
         out["vars"].append({"name": v, "label": label, "units": "dB", "cmap": "blues", "log": False,
                             "range": rng, "logRange": rng, "data": _b64(a[:nd]),
@@ -717,6 +723,10 @@ __PLOTLY__
     <h2>Echosounder</h2>
     <div class="seg" id="evars"></div>
     <div class="muted" id="echoNote" style="margin-top:4px"></div>
+    <div id="echoMem" style="display:none;margin-top:6px">
+      <div id="echoMemText" style="font-size:12px"></div>
+      <div id="echoMemPlot" style="height:110px"></div>
+    </div>
   </div>
 
   <h2>Colour</h2>
@@ -902,6 +912,28 @@ __PLOTLY__
       (m.calibration_date ? ` · calibrated Sv (${m.calibration_source || 'calibration'} ${m.calibration_date})` : '') +
       (m.instrument ? `<br>${m.instrument}${m.instrument_serial_number ? ' SN ' + m.instrument_serial_number : ''}` : '') +
       '<br>Placed along the glider track by time.';
+    // Storage used on the echosounder: it should keep growing while it records raw data
+    const M = D.echo.memory;
+    if (M && M.time.length) {
+      const n = M.time.length, last = n - 1, STALL_H = 12;
+      let ref = -1; for (let q = last; q >= 0; q--) if (M.time[q] <= M.time[last] - STALL_H * 3600) { ref = q; break; }
+      const rate = n > 1 ? (M.usedGB[last] - M.usedGB[0]) / Math.max((M.time[last] - M.time[0]) / 86400, 1e-6) : null;
+      const pct = 100 * M.usedGB[last] / M.totalGB;
+      let status;
+      if (ref < 0) status = `<span class="muted">less than ${STALL_H} h of reports so far</span>`;
+      else if (M.usedGB[last] > M.usedGB[ref]) status = `<span style="color:#1d7a3a;font-weight:600">✓ increasing</span> (+${(M.usedGB[last] - M.usedGB[ref]).toFixed(2)} GB in the last ${Math.round((M.time[last] - M.time[ref]) / 3600)} h)`;
+      else status = `<span style="color:#c0262d;font-weight:600">⚠ not increasing</span> for ${Math.round((M.time[last] - M.time[ref]) / 3600)} h: is the echosounder still recording?`;
+      document.getElementById('echoMemText').innerHTML =
+        `<b>Memory used</b> ${M.usedGB[last].toFixed(2)} of ${M.totalGB.toFixed(0)} GB (${pct.toFixed(1)}%) · ${status}` +
+        (rate > 0 ? `<br><span class="muted">about ${rate.toFixed(2)} GB/day · full in about ${Math.round((M.totalGB - M.usedGB[last]) / rate)} days · last report ${fmtT(M.time[last])}</span>` : '');
+      document.getElementById('echoMem').style.display = '';
+      Plotly.newPlot('echoMemPlot', [{ type: 'scatter', mode: 'lines+markers', x: M.time.map(s => new Date(s * 1000).toISOString()), y: M.usedGB,
+        line: { color: '#2b5c8a', width: 1.5 }, marker: { size: 4, color: M.estimated.map(e => e ? '#ffffff' : '#2b5c8a'), line: { color: '#2b5c8a', width: 1 } },
+        hovertemplate: '%{x|%b %d %H:%M} UTC<br>%{y:.2f} GB<extra></extra>' }],
+        { margin: { l: 34, r: 6, t: 4, b: 22 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', showlegend: false,
+          xaxis: { type: 'date', tickfont: { size: 9 }, nticks: 4 }, yaxis: { title: { text: 'GB', font: { size: 9 } }, tickfont: { size: 9 }, nticks: 4, rangemode: 'tozero' } },
+        { displayModeBar: false, responsive: true });
+    }
   }
   if (D.absent && D.absent.length)
     document.getElementById('absent').textContent = `Not measured on this deployment: ${D.absent.map(a => a.label).join(', ')}.`;
