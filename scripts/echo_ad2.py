@@ -136,6 +136,73 @@ def _ts(t):
     return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
+STALL_HOURS = 12    # memory used not growing over this long while reports arrive -> warning
+
+
+def read_memory(files):
+    """Echosounder storage used, one value per .ad2 file that carries a RECSTAT status string
+    (FC = free bytes, TC = total bytes; used = TC - FC). RECSTAT has no time of its own: a file is
+    dated by its newest echo profile; files without one get a time interpolated by file order
+    between dated files (after the last dated file: that file's time). Returns a list of dicts
+    {time, used, total, estimated, src} in file order."""
+    rows = []
+    for f in sorted(files):
+        fc = tc = None
+        ts = []
+        for rid, b in _records(f):
+            if rid == 0x29:
+                ts.append(struct.unpack("<I", b[2:6])[0])
+            elif rid == 0xA0:
+                m = re.search(rb"RECSTAT,[^\r\n]*?FC=(\d+),TC=(\d+)", b)
+                if m:                                    # several per file: keep the latest (least free)
+                    f_, t_ = int(m.group(1)), int(m.group(2))
+                    fc = f_ if fc is None else min(fc, f_)
+                    tc = t_
+        rows.append({"src": Path(f).name, "t": max(ts) if ts else None, "fc": fc, "tc": tc})
+    dated = [i for i, r in enumerate(rows) if r["t"] is not None]
+    out = []
+    for i, r in enumerate(rows):
+        if r["fc"] is None:
+            continue
+        est = r["t"] is None
+        if est:
+            if not dated:
+                continue
+            a = max((j for j in dated if j < i), default=None)
+            b = min((j for j in dated if j > i), default=None)
+            if a is not None and b is not None:
+                t = rows[a]["t"] + (rows[b]["t"] - rows[a]["t"]) * (i - a) / (b - a)
+            else:
+                t = rows[a if a is not None else b]["t"]
+        else:
+            t = r["t"]
+        out.append({"time": float(t), "used": r["tc"] - r["fc"], "total": r["tc"], "estimated": est, "src": r["src"]})
+    return out
+
+
+def memory_check(mem):
+    """(message, ok) about whether the storage used keeps growing."""
+    if not mem:
+        return "no RECSTAT (memory) records in these files", True
+    last = mem[-1]
+    gb = lambda b: f"{b / 1e9:.2f} GB"
+    msg = (f"memory used {gb(last['used'])} of {gb(last['total'])} ({100 * last['used'] / last['total']:.2f}%), "
+           f"{len(mem)} reports")
+    older = [m for m in mem if m["time"] <= last["time"] - STALL_HOURS * 3600]
+    if not older:
+        return msg + f"; less than {STALL_HOURS} h of reports, cannot check growth yet", True
+    ref = older[-1]
+    days = (last["time"] - ref["time"]) / 86400
+    grew = last["used"] - ref["used"]
+    if grew <= 0:
+        return (msg + f"; WARNING: no increase over the last {days * 24:.0f} h "
+                f"(since {dt.datetime.fromtimestamp(ref['time'], dt.timezone.utc):%Y-%m-%d %H:%M} UTC) - "
+                "is the echosounder still recording?"), False
+    first = mem[0]
+    rate = (last["used"] - first["used"]) / max((last["time"] - first["time"]) / 86400, 1e-6)
+    return msg + f"; +{gb(grew)} in the last {days * 24:.0f} h, about {gb(rate)}/day overall", True
+
+
 def read_ad2(files):
     """Echo-telemetry profiles and instrument serial numbers from .ad2 files (in received order,
     i.e. sorted file names), one record per descent profile (see dedup)."""
@@ -205,7 +272,7 @@ def interp_track(t, tt, la, lo, max_gap=6 * 3600):
 
 
 # ----------------------------------------------------------------------------- output
-def write_echo(path, deployment, profs, sn, cal, lat, lon, track_source):
+def write_echo(path, deployment, profs, sn, cal, lat, lon, track_source, mem=()):
     nb = profs[0]["sv"].shape[1]
     nt = len(profs)
     freqs = profs[0]["freq"]
@@ -256,6 +323,17 @@ def write_echo(path, deployment, profs, sn, cal, lat, lon, track_source):
             if vname == name:
                 v.calibration_offset_db = float(off) if off is not None else np.nan
                 v.calibration_date = cal["cal_date"]
+    if mem:                                                  # storage used, for the "still recording" check
+        ds.createDimension("mem", len(mem))
+        v = ds.createVariable("mem_time", "f8", ("mem",)); v[:] = [m["time"] for m in mem]
+        v.units = "seconds since 1970-01-01T00:00:00Z"
+        v.comment = ("time of the .ad2 file's newest echo profile; for files without one, interpolated "
+                     "by file order (see mem_time_estimated)")
+        v = ds.createVariable("mem_used", "f8", ("mem",)); v[:] = [m["used"] for m in mem]
+        v.units = "bytes"; v.long_name = "Echosounder storage used (RECSTAT TC - FC)"
+        v = ds.createVariable("mem_total", "f8", ("mem",)); v[:] = [m["total"] for m in mem]
+        v.units = "bytes"; v.long_name = "Echosounder storage capacity (RECSTAT TC)"
+        v = ds.createVariable("mem_time_estimated", "i1", ("mem",)); v[:] = [int(m["estimated"]) for m in mem]
     ds.close()
     tmp.replace(path)
 
@@ -269,6 +347,8 @@ def build_one(ad2_dir, deployment, out_dir, track_csv=None, dataset_id=None):
     if not files:
         raise Skip(f"no .ad2 files in {ad2_dir}")
     profs, sns = read_ad2(files)
+    mem = read_memory(files)
+    msg, ok = memory_check(mem)
     if len(sns) > 1:
         raise SystemExit(f"{ad2_dir} holds files from more than one instrument (SN {sorted(sns)})")
     if not sns:
@@ -282,6 +362,7 @@ def build_one(ad2_dir, deployment, out_dir, track_csv=None, dataset_id=None):
         print(f"  note: SN {sn} is listed for {cal['glider']}, deployment is {glider}")
     print(f"{deployment}: {len(files)} .ad2 files, {len(profs)} echo profiles, SN {sn} "
           f"({cal['glider']}, calibrated {cal['cal_date']})")
+    print(f"  {'' if ok else '!! '}{msg}")
     if not profs:
         raise Skip("no echo-telemetry (0x29) records yet; nothing written")
 
@@ -303,7 +384,7 @@ def build_one(ad2_dir, deployment, out_dir, track_csv=None, dataset_id=None):
 
     out = Path(out_dir) / f"{deployment}_echo.nc"
     before = out.read_bytes() if out.exists() else None
-    write_echo(out, deployment, profs, sn, cal, lat, lon, src)
+    write_echo(out, deployment, profs, sn, cal, lat, lon, src, mem)
     t0 = dt.datetime.fromtimestamp(t[0], dt.timezone.utc)
     t1 = dt.datetime.fromtimestamp(t[-1], dt.timezone.utc)
     state = "unchanged" if before == out.read_bytes() else ("new" if before is None else "updated")

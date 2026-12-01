@@ -119,6 +119,11 @@ git push
   bins with data is kept. Differing copies are listed when the script runs.
 - With no new data the file comes out byte-identical, so there is nothing to commit and the site
   does not rebuild that deployment. A folder with no echo data yet is skipped with a note.
+- **Memory check:** each run also reads the instrument's `RECSTAT` status lines (storage used =
+  `TC − FC`) and prints memory used, the growth over the last 12 h and the rate. If memory used has
+  not increased for 12 h of reports it prints a line starting `!!` with a warning: the echosounder
+  may have stopped recording raw data. The values are kept in the echo file (`mem_*`) and shown in
+  the curtain's Echosounder panel with a small plot.
 - Calibration offsets (Echoview Calibration Assistant) and calibration dates are in `CAL_TABLE`
   at the top of `scripts/echo_ad2.py`, by instrument serial number.
 - The deployment name must match the site's (the ERDDAP dataset ID without the `Thhmm` time),
