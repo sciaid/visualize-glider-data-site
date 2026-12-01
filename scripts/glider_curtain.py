@@ -334,28 +334,207 @@ def sun_elevation(t_epoch, lat, lon):
     return np.degrees(np.arcsin(np.sin(la) * np.sin(dec) + np.cos(la) * np.cos(dec) * np.cos(ha)))
 
 
-def mixed_layer_depth(sig, depth, ref=10.0, dsig=0.03):
-    """Density-threshold MLD (de Boyer Montegut et al. 2004): depth where sigma-theta first
-    exceeds its value at `ref` m by `dsig` kg m-3. NaN where the profile lacks near-surface
-    data or never crosses the threshold within the sampled depth."""
-    out = np.full(sig.shape[1], np.nan)
-    for i in range(sig.shape[1]):
-        s = sig[:, i]; f = np.isfinite(s)
-        if f.sum() < 3:
-            continue
-        d, v = depth[f], s[f]
-        if d[0] > ref + 5:
-            continue
-        sref = np.interp(ref, d, v) if d[0] <= ref else v[0]
-        below = np.where((d > ref) & (v - sref > dsig))[0]
-        if below.size == 0:
-            continue
-        k = below[0]
-        if k == 0:
-            out[i] = d[0]; continue
-        d0, d1, v0, v1 = d[k - 1], d[k], v[k - 1] - sref, v[k] - sref
-        out[i] = d0 + (dsig - v0) * (d1 - d0) / (v1 - v0) if v1 != v0 else d1
+# --------------------------------------------------------------------------- #
+# Mixed-layer depth: several definitions, shown side by side in the viewer
+# --------------------------------------------------------------------------- #
+# Threshold reference depth. The usual 10 m (de Boyer Montegut et al. 2004) cannot see mixed layers
+# shallower than 10 m, which are common in the California upwelling system, so those regions use 5 m.
+MLD_REF_DEFAULT = 10.0
+MLD_REF_BY_REGION = {"Northern California": 5.0, "Southern California": 5.0}
+MLD_MAX_DEPTH = 500.0      # profiles are searched in the upper 500 m only
+PE_ENERGY = 10.0           # J m-2, potential-energy method (Reichl et al. 2022 use 10 J m-2)
+GRAV = 9.81
+# Bump when the derived quantities change: build_site.py rebuilds deployments made with an older version.
+PROCESSING_VERSION = 2
+# key, label, citation. Order = order in the viewer.
+MLD_METHODS = [
+    ("dsig", "Δσθ = 0.03 kg m⁻³", "density threshold; de Boyer Montégut et al. 2004"),
+    ("dt", "|ΔT| = 0.2 °C (isothermal layer)", "temperature threshold; de Boyer Montégut et al. 2004"),
+    ("dsigv", "Δσθ equivalent to 0.2 °C", "variable density threshold; de Boyer Montégut et al. 2004"),
+    ("ht", "Holte & Talley 2009 (density)", "hybrid algorithm; Holte & Talley 2009"),
+    ("pe", f"Potential energy {PE_ENERGY:g} J m⁻²", "energy method; Reichl et al. 2022"),
+]
+
+
+def _threshold_depth(d, v, ref, delta, absolute=False):
+    """Shallowest depth below `ref` where v differs from its value at `ref` by more than `delta`
+    (v - vref, or |v - vref| with absolute=True), interpolated between samples. NaN where the
+    profile has no data within ref + 5 m or never crosses the threshold."""
+    if d.size < 3 or d[0] > ref + 5:
+        return np.nan
+    vref = np.interp(ref, d, v) if d[0] <= ref else v[0]
+    x = np.abs(v - vref) if absolute else v - vref
+    k = np.where((d > ref) & (x > delta))[0]
+    if k.size == 0:
+        return np.nan
+    k = k[0]
+    if k == 0 or d[k - 1] < ref:          # crossing between ref and the first sample below it
+        d0, x0 = ref, 0.0
+    else:
+        d0, x0 = d[k - 1], x[k - 1]
+    d1, x1 = d[k], x[k]
+    return float(d0 + (delta - x0) * (d1 - d0) / (x1 - x0)) if x1 != x0 else float(d1)
+
+
+def _pe_depth(d, sig, energy=PE_ENERGY, dz=0.5):
+    """Potential-energy MLD (Reichl et al. 2022): the depth h at which mixing the layer 0..h to its
+    mean density would take `energy` J m-2, i.e. phi(h) = g * integral_0^h z (rho(z) - mean_h) dz,
+    z positive down. sigma-theta is interpolated to 0.5 m; above the first sample it is taken as
+    the first sample's value. NaN where the profile starts below 10 m or phi never reaches `energy`."""
+    if d.size < 3 or d[0] > 10:
+        return np.nan
+    z = np.arange(dz / 2, d[-1], dz)
+    if z.size < 2:
+        return np.nan
+    rho = np.interp(z, d, sig)
+    h = np.arange(1, z.size + 1) * dz
+    phi = GRAV * (np.cumsum(z * rho) * dz - np.cumsum(rho) * dz / h * np.cumsum(z) * dz)
+    k = np.where(phi >= energy)[0]
+    if k.size == 0:
+        return np.nan
+    k = k[0]
+    if k == 0:
+        return float(h[0])
+    return float(h[k - 1] + (energy - phi[k - 1]) * dz / (phi[k] - phi[k - 1]))
+
+
+def _ht_class():
+    """HolteAndTalley from the copy of the `holteandtalley` package in scripts/holteandtalley (MIT
+    licence, G. Finucane; fixed to run with numpy >= 2, see its README). None if it cannot be loaded."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        from holteandtalley import HolteAndTalley
+    except ImportError:
+        return None
+    return HolteAndTalley
+
+
+def _ht_depth(d, T, S, sig):
+    """Holte & Talley (2009) density-algorithm MLD, via the Python port of the authors' MATLAB code in
+    scripts/holteandtalley (depth in m is used for pressure in dbar, < 1 % different in the upper
+    500 m). NaN when the algorithm fails on the profile (e.g. too few samples)."""
+    HolteAndTalley = _ht_class()
+    if not HolteAndTalley:
+        return np.nan
+    if d.size < 8 or d[0] > 15:
+        return np.nan
+    import warnings
+    try:
+        with warnings.catch_warnings(), np.errstate(all="ignore"):
+            warnings.simplefilter("ignore")
+            m = float(HolteAndTalley(d.tolist(), T.tolist(), S.tolist(), sig.tolist()).densityMLD)
+    except Exception:
+        return np.nan
+    return m if np.isfinite(m) and d[0] <= m <= d[-1] else np.nan
+
+
+def profile_mlds(d, T, S, sig, ref):
+    """All MLD definitions for one profile. d: depth (m, increasing); T: (potential) temperature;
+    S: salinity; sig: sigma-theta (kg m-3); any of T/S/sig may hold NaN. Returns {key: depth or NaN}."""
+    out = {k: np.nan for k, _, _ in MLD_METHODS}
+    keep = d <= MLD_MAX_DEPTH
+    d, T, S, sig = d[keep], T[keep], S[keep], sig[keep]
+    fs, ft = np.isfinite(sig), np.isfinite(T)
+    if fs.sum() >= 3:
+        out["dsig"] = _threshold_depth(d[fs], sig[fs], ref, 0.03)
+        out["pe"] = _pe_depth(d[fs], sig[fs])
+    if ft.sum() >= 3:
+        out["dt"] = _threshold_depth(d[ft], T[ft], ref, 0.2, absolute=True)
+    fa = fs & ft & np.isfinite(S)
+    if fa.sum() >= 3:
+        da, Ta, Sa, ga = d[fa], T[fa], S[fa], sig[fa]
+        if da[0] <= ref + 5:
+            Tr = np.interp(ref, da, Ta) if da[0] <= ref else Ta[0]
+            Sr = np.interp(ref, da, Sa) if da[0] <= ref else Sa[0]
+            dsv = float(sigma0_eos80(Sr, Tr - 0.2) - sigma0_eos80(Sr, Tr))   # density step of a 0.2 °C cooling
+            if dsv > 0:
+                out["dsigv"] = _threshold_depth(da, ga, ref, dsv)
+        out["ht"] = _ht_depth(da, Ta, Sa, ga)
     return out
+
+
+def _sorted_unique(d, *vals):
+    """Sort a profile by depth and average samples at identical depths."""
+    o = np.argsort(d, kind="stable")
+    d = d[o]; vals = [v[o] for v in vals]
+    u, inv = np.unique(d, return_inverse=True)
+    if u.size == d.size:
+        return (d, *vals)
+    out = []
+    for v in vals:
+        f = np.isfinite(v)
+        s = np.bincount(inv[f], weights=v[f], minlength=u.size); n = np.bincount(inv[f], minlength=u.size)
+        out.append(np.where(n > 0, s / np.maximum(n, 1), np.nan))
+    return (u, *out)
+
+
+def sample_profiles(ds, idx):
+    """Per viewer column, the profile's individual samples (depth, temperature, salinity), for files
+    that keep them (real-time grids from fetch_erddap.py). None where unavailable."""
+    v = ds.variables
+    if not all(k in v for k in ("sample_profile", "sample_depth", "sample_temperature", "sample_salinity")):
+        return None
+    nt = ds.dimensions["time"].size if "time" in ds.dimensions else int(np.max(idx)) + 1
+    col = np.full(max(nt, int(np.max(idx)) + 1), -1, int)
+    col[idx] = np.arange(idx.size)
+    sp = np.asarray(v["sample_profile"][:], int)
+    ok = (sp >= 0) & (sp < col.size)
+    c = np.where(ok, col[np.clip(sp, 0, col.size - 1)], -1)
+    sd, sT, sS = _f(v["sample_depth"]), _f(v["sample_temperature"]), _f(v["sample_salinity"])
+    keep = (c >= 0) & np.isfinite(sd)
+    c, sd, sT, sS = c[keep], sd[keep], sT[keep], sS[keep]
+    o = np.argsort(c, kind="stable"); c, sd, sT, sS = c[o], sd[o], sT[o], sS[o]
+    bounds = np.searchsorted(c, np.arange(idx.size + 1))
+    out = [None] * idx.size
+    for j in range(idx.size):
+        a, b = bounds[j], bounds[j + 1]
+        if b - a >= 3:
+            out[j] = _sorted_unique(sd[a:b], sT[a:b], sS[a:b])
+    return out
+
+
+def mld_block(depth, theta, sal, sig, ref, samples=None):
+    """MLDs for every profile with every method. Uses the profile's individual samples when the file
+    has them (sigma-theta from in-situ temperature and salinity, EOS-80; the potential-temperature
+    correction is < 0.05 °C in the upper 500 m), else the 5 m bins."""
+    n = sig.shape[1]
+    res = {k: np.full(n, np.nan) for k, _, _ in MLD_METHODS}
+    nan = np.full(depth.size, np.nan)
+    used = 0
+    for i in range(n):
+        smp = samples[i] if samples else None
+        if smp is not None:
+            d, T, S = smp
+            g = sigma0_eos80(S, T); used += 1
+        else:
+            d = depth
+            T = theta[:, i] if theta is not None else nan
+            S = sal[:, i] if sal is not None else nan
+            g = sig[:, i]
+        for k, v in profile_mlds(d, T, S, g, ref).items():
+            res[k][i] = v
+    methods = []
+    for k, label, cite in MLD_METHODS:
+        vals = res[k]
+        if k == "ht" and not _ht_class():
+            print("  note: scripts/holteandtalley not found; Holte & Talley MLD skipped")
+            continue
+        methods.append({"key": k, "label": label, "cite": cite,
+                        "values": [None if not np.isfinite(x) else round(float(x), 1) for x in vals]})
+    return {"ref": ref, "energy": PE_ENERGY, "source": "samples" if used else "grid",
+            "samplesUsed": used, "methods": methods}
+
+
+def mld_reference(lat, lon):
+    """Threshold reference depth for the deployment's region (regions.json next to the site)."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import glider_tracks
+        regions = glider_tracks.load_regions(Path(__file__).resolve().parent.parent / "regions.json")
+        region = glider_tracks.assign_region(lat, lon, regions) if regions else ""
+    except Exception:
+        region = ""
+    return MLD_REF_BY_REGION.get(region, MLD_REF_DEFAULT), region
 
 
 def chl_max_depth(chl, depth, max_depth=300.0, top=20.0, min_bins=8):
@@ -440,8 +619,12 @@ def derived_block(ds, idx, depth, nd, t, lat, lon):
         lines = sigma_contour_lines(sig, dz, t, out["sigStart"], out["sigEnd"], step)
         if lines:
             out["sigLines"] = lines
-        mld = mixed_layer_depth(sig, dz)
-        out["mld"] = [None if not np.isfinite(x) else round(float(x), 1) for x in mld]
+        ref, region = mld_reference(lat, lon)
+        out["mlds"] = mld_block(dz, theta, sal, sig, ref, sample_profiles(ds, idx))
+        m = out["mlds"]
+        print(f"  mixed layer: {len(m['methods'])} methods, {ref:g} m reference ({region or 'default'}), "
+              f"from {'samples' if m['samplesUsed'] else '5 m bins'}"
+              + (f" ({m['samplesUsed']} of {sig.shape[1]} profiles)" if m["samplesUsed"] else ""))
     if chl is not None:
         cd, cv = chl_max_depth(chl, dz)
         out["chlmax"] = [None if not np.isfinite(x) else round(float(x), 1) for x in cd]
@@ -635,7 +818,7 @@ def build_site(a, files, bathy):
                  "absent": [x["label"] for x in d.get("absent", [])],
                  "glider": d["meta"].get("glider_name", ""),
                  "latRange": [min(d["lat"]), max(d["lat"])], "lonRange": [min(d["lon"]), max(d["lon"])],
-                 "bathy": bool(d.get("bathy")),
+                 "bathy": bool(d.get("bathy")), "processing": PROCESSING_VERSION,
                  "echo": bool(d.get("echo")), "echoProfiles": (d.get("echo") or {}).get("nProf", 0),
                  "distanceKm": round(track_distance_km(d["lat"], d["lon"]), 1),
                  "days": round((d["time"][-1] - d["time"][0]) / 86400, 2)}
@@ -718,6 +901,9 @@ __PLOTLY__
   input[type=number] { width:84px; }
   input[type=range] { width:100%; }
   .row2 { display:flex; gap:6px; align-items:center; }
+  .mldrow { display:flex; align-items:flex-start; gap:6px; margin:3px 0; }
+  .mldrow svg { flex:none; margin-top:3px; }
+  .mldrow .c { color:var(--muted); font-size:11px; display:block; }
   .link { background:none; border:0; color:var(--accent); cursor:pointer; padding:0; font:inherit; font-size:12px; }
   #readout { margin-top:6px; background:var(--surface-2); border-radius:6px; padding:8px 10px; min-height:96px; font-variant-numeric:tabular-nums; }
   #readout table { border-collapse:collapse; width:100%; }
@@ -775,9 +961,17 @@ __PLOTLY__
   <label class="line">Section depth <select id="secDepth"><option value="0">all</option><option value="500">0–500 m</option><option value="300">0–300 m</option><option value="150">0–150 m</option></select></label>
   <label class="line"><input type="checkbox" id="ovNight"> Shade night on section</label>
   <label class="line"><input type="checkbox" id="ovSig" checked> Density contours (σθ)</label>
-  <label class="line"><input type="checkbox" id="ovMld" checked> Mixed-layer depth</label>
   <label class="line"><input type="checkbox" id="ovChl" checked> Chlorophyll-max depth</label>
-  <div class="muted">Lines are 7-profile running medians; the readout gives each profile's own value.</div>
+  <div class="muted">The chlorophyll-max line is a 7-profile running median; the readout gives each profile's own value.</div>
+  <div id="mldCtl" style="display:none">
+    <h2>Mixed-layer depth</h2>
+    <div id="mldList"></div>
+    <label class="line" id="mldBltRow"><input type="checkbox" id="mldBlt"> Shade barrier layer</label>
+    <label class="line"><input type="checkbox" id="mldSpread"> Shade spread of ticked methods</label>
+    <label class="line"><input type="checkbox" id="mldSmooth"> Smooth lines (7-profile running median)</label>
+    <label class="line">On 3D curtain <select id="mld3d"></select></label>
+    <div class="muted" id="mldNote"></div>
+  </div>
   <div class="muted">Sun strip above the section: <span style="color:#c9a227">■</span> day · <span style="color:#8f9aa6">■</span> civil twilight · <span style="color:#4a5868">■</span> nautical · <span style="color:#1d2733">■</span> night</div>
 
   <h2>T–S diagram</h2>
@@ -860,8 +1054,16 @@ __PLOTLY__
   const zTop = () => (B && st.bathy && !st.clip && B.maxLand > 0) ? B.maxLand * LAND_SCALE * 1.05 : 0;
   const A = D.aux || {};
   const SIG = A.sigma ? f32(A.sigma) : null, TH = A.theta ? f32(A.theta) : null, SAL = A.sal ? f32(A.sal) : null;
-  const SUN = A.sun || null, MLD = A.mld || null, CHLMAX = A.chlmax || null;
-  Object.assign(st, { night: false, secDepth: 0, sig: !!SIG, mld: !!MLD, chl: !!CHLMAX, tsBy: 'depth' });
+  const SUN = A.sun || null, CHLMAX = A.chlmax || null;
+  // Mixed-layer depth: several definitions (aux.mlds); data built before that carry one (aux.mld).
+  const MS = A.mlds || (A.mld ? { ref: 10, source: 'grid', methods: [{ key: 'dsig', label: 'Δσθ = 0.03 kg m⁻³',
+               cite: 'density threshold; de Boyer Montégut et al. 2004', values: A.mld }] } : null);
+  const MLDM = MS ? MS.methods : [], MLDK = Object.fromEntries(MLDM.map(m => [m.key, m]));
+  const MLD_DASH = { dsig: 'solid', dt: 'dash', dsigv: 'dot', ht: 'dashdot', pe: 'longdash' };
+  const MLD_HAS_BLT = !!(MLDK.dt && MLDK.dsigv);
+  Object.assign(st, { night: false, secDepth: 0, sig: !!SIG, chl: !!CHLMAX, tsBy: 'depth',
+                      mlds: new Set(['dsig', 'dt'].filter(k => MLDK[k])), blt: false, spread: false, mldSmooth: false,
+                      mld3d: MLDK.dsig ? 'dsig' : (MLDM[0] ? MLDM[0].key : '') });
   const runMedian = (vals, w) => {   // vals may contain null
     const h = w >> 1, out = new Array(vals.length).fill(null);
     for (let j = 0; j < vals.length; j++) {
@@ -1012,11 +1214,41 @@ __PLOTLY__
     document.getElementById('clip').onchange = e => { st.clip = e.target.checked; draw(true); };
   }
 
-  [['ovNight', 'night', !!SUN], ['ovSig', 'sig', !!SIG], ['ovMld', 'mld', !!MLD], ['ovChl', 'chl', !!CHLMAX]].forEach(([id, key, ok]) => {
+  [['ovNight', 'night', !!SUN], ['ovSig', 'sig', !!SIG], ['ovChl', 'chl', !!CHLMAX]].forEach(([id, key, ok]) => {
     const el = document.getElementById(id);
     if (!ok) { el.parentElement.style.display = 'none'; return; }
     el.onchange = () => { st[key] = el.checked; draw(true); };
   });
+  if (MLDM.length) {
+    document.getElementById('mldCtl').style.display = '';
+    const list = document.getElementById('mldList');
+    const swatch = k => { const da = { solid: '', dash: '6,3', dot: '1.5,2.5', dashdot: '6,2.5,1.5,2.5', longdash: '10,3' }[MLD_DASH[k] || 'solid'];
+      return `<svg width="30" height="8"><line x1="0" y1="4" x2="30" y2="4" stroke="#0b0b0b" stroke-width="4"/>` +
+             `<line x1="0" y1="4" x2="30" y2="4" stroke="#fff" stroke-width="2" stroke-dasharray="${da}"/></svg>`; };
+    MLDM.forEach(m => {
+      const n = m.values.filter(x => x != null).length;
+      const row = document.createElement('label'); row.className = 'mldrow';
+      row.innerHTML = `<input type="checkbox" ${st.mlds.has(m.key) ? 'checked' : ''}>${swatch(m.key)}` +
+        `<span>${m.label}<span class="c">${m.cite} · ${Math.round(100 * n / NP)}% of profiles</span></span>`;
+      row.querySelector('input').onchange = e => { e.target.checked ? st.mlds.add(m.key) : st.mlds.delete(m.key); draw(true); };
+      list.appendChild(row);
+    });
+    if (MLD_HAS_BLT) document.getElementById('mldBlt').onchange = e => { st.blt = e.target.checked; draw(true); };
+    else document.getElementById('mldBltRow').style.display = 'none';
+    document.getElementById('mldSpread').onchange = e => { st.spread = e.target.checked; draw(true); };
+    document.getElementById('mldSmooth').onchange = e => { st.mldSmooth = e.target.checked; draw(true); };
+    const s3 = document.getElementById('mld3d');
+    s3.add(new Option('none', ''));
+    MLDM.forEach(m => s3.add(new Option(m.label, m.key)));
+    s3.value = st.mld3d;
+    s3.onchange = () => { st.mld3d = s3.value; draw(true); };
+    document.getElementById('mldNote').innerHTML =
+      (MS.ref != null ? `Thresholds are relative to ${MS.ref} m. ` : '') +
+      (MS.source === 'samples' ? `Computed from the individual samples (${MS.samplesUsed} of ${NP} profiles; the rest from 5 m bins). `
+                               : 'Computed from the 5 m bins. ') +
+      (MLD_HAS_BLT ? 'Barrier layer: between the variable-density MLD and the deeper isothermal layer (|ΔT| = 0.2 °C). ' : '') +
+      'Unless smoothed, lines show each profile\'s own value. See the Methods page.';
+  }
   document.getElementById('secDepth').onchange = e => { st.secDepth = +e.target.value; draw(true); };
   const tsByEl = document.getElementById('tsBy');
   tsByEl.add(new Option('Depth', 'depth'));
@@ -1127,15 +1359,15 @@ __PLOTLY__
       traces.push({ type: 'scatter3d', mode: 'markers', x: [X[cols[0]]], y: [Y[cols[0]]], z: [0],
                     marker: { size: 4, color: '#0b0b0b' }, hovertext: ['start'], hoverinfo: 'text', showlegend: false });
     }
-    const line3d = (arr, color, width, name) => {
+    const line3d = (arr, color, width, name, smooth = true) => {
       const xs3 = [], ys3 = [], zs3 = [];
-      const sm = runMedian(cols.map(i => arr[i]), 7);
+      const sm = smooth ? runMedian(cols.map(i => arr[i]), 7) : cols.map(i => arr[i]);
       cols.forEach((i, j) => { xs3.push(X[i]); ys3.push(Y[i]); zs3.push(sm[j] == null ? null : -sm[j]); });
       const [, bx, by, bz] = breakGaps(cols.map(i => D.time[i]), xs3, ys3, zs3);
       traces.push({ type: 'scatter3d', mode: 'lines', x: bx, y: by, z: bz, connectgaps: false,
                     line: { color, width }, hoverinfo: 'skip', showlegend: false, name });
     };
-    if (st.mld && MLD) line3d(MLD, '#ffffff', 5, 'MLD');
+    if (st.mld3d && MLDK[st.mld3d]) line3d(MLDK[st.mld3d].values, '#ffffff', 5, 'MLD', st.mldSmooth);
     if (st.chl && CHLMAX) line3d(CHLMAX, '#eb6834', 4, 'Chl max');
     if (B && st.bathy) {
       const zb = zBottom(), z = [], c = [];
@@ -1270,12 +1502,56 @@ __PLOTLY__
                     labelfont: { size: 9, color: '#0b0b0b' } },
         line: { color: 'rgba(11,11,11,0.55)', width: 0.7, smoothing: 0.8 }, colorscale: [[0, '#0b0b0b'], [1, '#0b0b0b']], name: 'σθ' });
     }
-    if (st.mld && MLD) {
-      const [tg, y] = breakGaps(cols.map(i => D.time[i]), runMedian(cols.map(i => MLD[i]), 7));
-      const tx = tg.map(v => v == null ? null : new Date(v * 1000).toISOString());
-      traces2.push({ type: 'scattergl', mode: 'lines', x: tx, y, line: { color: '#0b0b0b', width: 3 }, connectgaps: false, hoverinfo: 'skip', showlegend: false });
-      traces2.push({ type: 'scattergl', mode: 'lines', x: tx, y, line: { color: '#ffffff', width: 1.4 }, connectgaps: false, hoverinfo: 'skip',
-                     name: 'Mixed-layer depth (Δσθ = 0.03)', showlegend: true });
+    if (MLDM.length) {
+      // Filled bands between two per-profile depth series, as closed polygons, one per run of profiles
+      // where both exist (and lo < hi) without a time gap.
+      const bands = (lo, hi) => {
+        const xs = [], ys = []; let run = [];
+        const flush = () => {
+          if (run.length > 1) {
+            run.forEach(j => { xs.push(timesISO[j]); ys.push(lo[j]); });
+            run.slice().reverse().forEach(j => { xs.push(timesISO[j]); ys.push(hi[j]); });
+            xs.push(null); ys.push(null);
+          }
+          run = [];
+        };
+        cols.forEach(i => {
+          const ok = lo[i] != null && hi[i] != null && hi[i] > lo[i];
+          if (!ok || (run.length && D.time[i] - D.time[run[run.length - 1]] > GAP)) flush();
+          if (ok) run.push(i);
+        });
+        flush();
+        return [xs, ys];
+      };
+      if (st.spread) {
+        const on = MLDM.filter(m => st.mlds.has(m.key));
+        const lo = new Array(NP).fill(null), hi = new Array(NP).fill(null);
+        for (let i = 0; i < NP; i++) {
+          const v = on.map(m => m.values[i]).filter(x => x != null);
+          if (v.length >= 2) { lo[i] = Math.min(...v); hi[i] = Math.max(...v); }
+        }
+        const [bx, by] = bands(lo, hi);
+        if (bx.length) traces2.push({ type: 'scatter', mode: 'lines', x: bx, y: by, fill: 'toself', fillcolor: 'rgba(11,11,11,0.22)',
+          line: { width: 0 }, hoverinfo: 'skip', name: 'MLD spread (ticked methods)', showlegend: true });
+      }
+      if (st.blt && MLD_HAS_BLT) {
+        const [bx, by] = bands(MLDK.dsigv.values, MLDK.dt.values);
+        if (bx.length) traces2.push({ type: 'scatter', mode: 'lines', x: bx, y: by, fill: 'toself', fillcolor: 'rgba(0,0,0,0)',
+          fillpattern: { shape: '/', fgcolor: '#0b0b0b', size: 7, solidity: 0.25 }, line: { width: 0.6, color: 'rgba(11,11,11,0.6)' },
+          hoverinfo: 'skip', name: 'Barrier layer', showlegend: true });
+      }
+      MLDM.filter(m => st.mlds.has(m.key)).forEach(m => {
+        const vals = cols.map(i => m.values[i]);
+        const [tg, y] = breakGaps(cols.map(i => D.time[i]), st.mldSmooth ? runMedian(vals, 7) : vals);
+        const tx = tg.map(v => v == null ? null : new Date(v * 1000).toISOString());
+        const dash = MLD_DASH[m.key] || 'solid';
+        traces2.push({ type: 'scattergl', mode: 'lines', x: tx, y, line: { color: '#0b0b0b', width: 3.6 }, connectgaps: false, hoverinfo: 'skip', showlegend: false });
+        traces2.push({ type: 'scattergl', mode: 'lines', x: tx, y, line: { color: '#ffffff', width: 1.8, dash },
+                       connectgaps: false, hoverinfo: 'skip', showlegend: false });
+        // legend entry only (the white line would not show on the legend's light background)
+        traces2.push({ type: 'scatter', mode: 'lines', x: [null], y: [null], line: { color: '#52514e', width: 2, dash },
+                       hoverinfo: 'skip', name: 'MLD ' + m.label, showlegend: true });
+      });
     }
     if (st.chl && CHLMAX) {
       const [tg, y] = breakGaps(cols.map(i => D.time[i]), runMedian(cols.map(i => CHLMAX[i]), 7));
@@ -1390,6 +1666,15 @@ __PLOTLY__
 
   // ----- readout
   const ro = document.getElementById('readout');
+  function mldRows(i) {                      // every MLD definition for profile i, and the barrier layer
+    if (!MLDM.length) return '';
+    let r = `<tr><td colspan="2" style="padding-top:4px">Mixed-layer depth</td></tr>`;
+    MLDM.forEach(m => { const x = m.values[i];
+      r += `<tr><td${st.mlds.has(m.key) ? ' style="color:var(--ink)"' : ''}>&nbsp; ${m.label}</td><td>${x != null ? x + ' m' : '—'}</td></tr>`; });
+    if (MLD_HAS_BLT) { const a = MLDK.dt.values[i], b = MLDK.dsigv.values[i];
+      r += `<tr><td>&nbsp; Barrier layer</td><td>${a != null && b != null ? Math.max(0, a - b).toFixed(1) + ' m' : '—'}</td></tr>`; }
+    return r;
+  }
   function readout(i, k) {
     if (i == null || k == null || i < 0 || k < 0) return;
     let rows = `<tr><td>Time</td><td>${fmtT(D.time[i])}</td></tr>
@@ -1399,7 +1684,7 @@ __PLOTLY__
     const q = k * NP + i;
     if (TH) rows += `<tr><td>${A.ts ? A.ts.tname : 'θ'}</td><td>${Number.isFinite(TH[q]) ? TH[q].toFixed(3) + ' °C' : '—'}</td></tr>`;
     if (SIG) rows += `<tr><td>σθ</td><td>${Number.isFinite(SIG[q]) ? SIG[q].toFixed(3) + ' kg m⁻³' : '—'}</td></tr>`;
-    if (MLD) rows += `<tr><td>Mixed layer</td><td>${MLD[i] != null ? MLD[i] + ' m' : '—'}</td></tr>`;
+    rows += mldRows(i);
     if (CHLMAX) rows += `<tr><td>Chl max</td><td>${CHLMAX[i] != null ? CHLMAX[i] + ' m (' + A.chlmaxVal[i] + ')' : '—'}</td></tr>`;
     if (SUN) rows += `<tr><td>Sun</td><td>${SUN[i].toFixed(1)}° · ${sunName[sunClass(SUN[i])]}</td></tr>`;
     D.vars.forEach((v, j) => {
@@ -1432,6 +1717,7 @@ __PLOTLY__
       const x = v.arr[kc * NP + i];
       rows += `<tr><td>${v.label}</td><td>${Number.isFinite(x) ? x.toPrecision(4) + ' ' + v.units : '—'}</td></tr>`;
     });
+    rows += mldRows(i);
     ro.classList.remove('muted'); ro.innerHTML = `<table>${rows}</table>`;
   }
   function readoutSample(q) {               // one transmitted sample, plus its profile's derived values
@@ -1440,7 +1726,7 @@ __PLOTLY__
       <tr><td>Profile pos.</td><td>${la.toFixed(4)}, ${lo.toFixed(4)}</td></tr>
       <tr><td>Depth</td><td>${S.d[q].toFixed(1)} m (sample)</td></tr>` +
       (B ? `<tr><td>Seafloor</td><td>${Number.isFinite(BOTTOM[i]) ? (BOTTOM[i] > 0 ? Math.round(BOTTOM[i]) + ' m' : 'land') : '—'}</td></tr>` : '');
-    if (MLD) rows += `<tr><td>Mixed layer</td><td>${MLD[i] != null ? MLD[i] + ' m' : '—'}</td></tr>`;
+    rows += mldRows(i);
     if (CHLMAX) rows += `<tr><td>Chl max</td><td>${CHLMAX[i] != null ? CHLMAX[i] + ' m (' + A.chlmaxVal[i] + ')' : '—'}</td></tr>`;
     if (SUN) rows += `<tr><td>Sun</td><td>${SUN[i].toFixed(1)}° · ${sunName[sunClass(SUN[i])]}</td></tr>`;
     D.vars.forEach((v, j) => {

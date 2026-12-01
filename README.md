@@ -7,8 +7,9 @@ Division (ESD) Glider Team, including the Antarctic Marine Living Resources (AML
 
 - **Overview** – map of all deployments, filterable by start year and name
 - **Deployments** – one page per deployment with a 3D curtain (temperature, salinity,
-  chlorophyll, oxygen), a depth–time section with seafloor, σθ contours, mixed-layer and
-  chlorophyll-maximum depth, a day/night strip, and a T–S diagram
+  chlorophyll, oxygen), a depth–time section with seafloor, σθ contours, five switchable
+  mixed-layer-depth definitions (with barrier-layer and spread shading), chlorophyll-maximum
+  depth, a day/night strip, and a T–S diagram
 - **Methods** – how everything is computed, with references
 
 GitHub builds and publishes the site automatically every time you push to `main`
@@ -46,7 +47,9 @@ python scripts/build_site.py "C:\Claude_work\PROJECTS\Glider L-3 ncfiles"
 
 Then commit and push (or open a pull request). The site rebuilds itself.
 
-- **Only new or changed files are processed.** Each NetCDF file's fingerprint is stored in
+- **Only new or changed files are processed**, plus deployments built by an older version of the
+  processing (`PROCESSING_VERSION` in `scripts/glider_curtain.py`; version 2 added the
+  mixed-layer-depth definitions). Each NetCDF file's fingerprint is stored in
   `viewer/data/index.json`; unchanged deployments keep byte-identical data files, so git does not
   store new copies of them. Add `--force` to rebuild everything (e.g. after changing the processing).
 - **Folders:** give one or more folders; they are searched recursively, so a layout like
