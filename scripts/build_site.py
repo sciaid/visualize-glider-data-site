@@ -9,7 +9,8 @@ Run this on the computer that has the .nc files, then commit and push:
 Several folders can be given (for example one per region). Folders are searched
 recursively for *.nc files.
 
-Only new or changed NetCDF files are reprocessed: each file's fingerprint (size plus a
+Only new or changed NetCDF files are reprocessed (and deployments built by an older version of
+the processing, glider_curtain.PROCESSING_VERSION): each file's fingerprint (size plus a
 hash of its first and last MB) is stored in viewer/data/index.json. That keeps unchanged
 data files byte-for-byte identical, so git does not store new copies of them. Use
 --force to rebuild everything, e.g. after changing how the data are processed.
@@ -568,6 +569,7 @@ def main():
             if a.force or Path(f).name not in known
             or known[Path(f).name].get("fingerprint") != fps[f]
             or known[Path(f).name].get("echoFingerprint") != echo_fps[f]
+            or known[Path(f).name].get("processing") != glider_curtain.PROCESSING_VERSION
             or not (data_dir / f"{known[Path(f).name]['name']}.json").exists()]
     print(f"{len(files)} glider files; {len(todo)} new or changed"
           + (" (--force)" if a.force else "") + f"; {len(files) - len(todo)} unchanged")

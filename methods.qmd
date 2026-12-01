@@ -52,7 +52,8 @@ transmissions can pause for hours to more than a day. A surface drops every cell
 bin and is drawn straight across pauses. Real-time deployments therefore open as points, one per
 sample as transmitted, at the sample's own time, depth and position; empty depths and pauses stay
 blank, and the readout shows that sample's values. The T–S diagram and the derived quantities
-(σθ, mixed-layer depth, chlorophyll maximum) still use the 5 m bins. Delayed-mode deployments
+(σθ, chlorophyll maximum) still use the 5 m bins; mixed-layer depths are computed from the
+individual samples (see below). Delayed-mode deployments
 open as a surface; for them the points option shows one point per 5 m bin. Overlay lines (σθ
 contours, mixed-layer depth, chlorophyll-max depth) are broken wherever profiles are more than
 max(3 h, 4 × the median profile spacing) apart.
@@ -107,9 +108,53 @@ memory check.
 
 ## Derived quantities
 
-**Mixed-layer depth** — the depth where σθ first exceeds its value at 10 m by
-0.03 kg m⁻³ (de Boyer Montégut et al. 2004), interpolated between bins. Left blank where
-a profile has no data in the top 15 m or never crosses the threshold.
+**Mixed-layer depth** — there is no single definition, and the common ones can differ by tens of
+metres on the same profile, so the viewer offers five, each switchable on the section. They are
+there to be compared, not ranked. Each is computed for every profile in the upper 500 m:
+
+| Line | Definition | Reference |
+|---|---|---|
+| Δσθ = 0.03 kg m⁻³ (solid) | depth where σθ first exceeds its value at the reference depth by 0.03 kg m⁻³ | de Boyer Montégut et al. 2004 |
+| \|ΔT\| = 0.2 °C (dashed) | depth where temperature first differs from its value at the reference depth by 0.2 °C, warmer or colder (the *isothermal layer depth*) | de Boyer Montégut et al. 2004 |
+| Δσθ equivalent to 0.2 °C (dotted) | as the density threshold, but the step is the σθ change that a 0.2 °C cooling would cause at the reference-depth temperature and salinity | de Boyer Montégut et al. 2004 |
+| Holte & Talley 2009 (dash-dot) | hybrid density algorithm: fits the mixed layer and thermocline, computes threshold and gradient depths, and picks one with the authors' decision tree | Holte & Talley 2009 |
+| Potential energy 10 J m⁻² (long dash) | depth *h* at which mixing the layer 0–*h* to its mean density would take 10 J m⁻² of potential energy, φ(*h*) = g ∫₀ʰ z (σθ(z) − σ̄θ) dz | Reichl et al. 2022 |
+
+- **Reference depth.** Thresholds are measured from 10 m, as in de Boyer Montégut et al.
+  (2004), which avoids the daily warm surface layer. Mixed layers shallower than 10 m are common
+  in the California upwelling system and cannot be found from 10 m, so Northern and Southern
+  California deployments use 5 m (our choice, not a published standard). The depth is shown
+  under the line list. A profile with no data within 5 m below the reference depth gets no
+  threshold MLD. The potential-energy method needs no reference depth (σθ above the first sample is
+  taken as equal to it); Holte & Talley's algorithm starts at the sample nearest 10 m, as in the
+  authors' code.
+- **Barrier layer.** In salinity-stratified water the isothermal layer is deeper than the density
+  mixed layer; the layer between them is the barrier layer (thickness = isothermal layer depth −
+  variable-density MLD; de Boyer Montégut et al. 2004). *Shade barrier layer* hatches it on the
+  section and the readout gives its thickness. Near the freezing point seawater density hardly
+  depends on temperature (a 0.2 °C step is about 0.008 kg m⁻³ at −0.7 °C, against about
+  0.04 kg m⁻³ at 15 °C), so around the Antarctic Peninsula the temperature threshold can run
+  far deeper than any density-based MLD in near-isothermal, salinity-stratified water.
+- **Spread.** *Shade spread of ticked methods* fills the range between the shallowest and the
+  deepest of the ticked definitions, for profiles where at least two have a value. A narrow band
+  means a sharp mixed-layer base; a wide one means a gradual base where the MLD is poorly defined.
+- **Data.** For real-time deployments the depths come from the individual transmitted samples
+  (σθ from in-situ temperature and salinity, EOS-80; in the upper 500 m potential and in-situ
+  temperature differ by less than 0.05 °C), otherwise from the 5 m bins, which limits precision to
+  a few metres. Holte & Talley's algorithm returns one of the sample depths, so on 5 m bins its
+  values fall on bin centres.
+- **Holte & Talley code.** The algorithm runs from the Python port of the authors' MATLAB code by
+  G. Finucane (holteandtalley 0.0.3, MIT licence; in `scripts/holteandtalley`, with two small
+  changes so it runs with current numpy). Its author reports density-algorithm MLDs within
+  0.3 dbar of the MATLAB code on average over the authors' 138 test profiles (12 dbar at most).
+  Depth in metres is used for pressure in dbar (under 1 % different in the upper 500 m).
+- **Energy value.** Reichl et al. (2022) use 10 J m⁻² in their examples and report that
+  10–25 J m⁻² gives MLDs broadly consistent with earlier methods; deep winter or strongly forced
+  mixed layers (e.g. the Southern Ocean) can call for larger values.
+- Each line shows each profile's own value, broken across gaps between profiles; *Smooth lines*
+  switches to a 7-profile running median. One definition at a time can be drawn on the 3D curtain.
+  All lines are also drawn over the echosounder layer, and the echo readout lists the MLDs of the
+  nearest CTD profile.
 
 **Chlorophyll-maximum depth** — the depth of the largest chlorophyll value in the upper
 300 m after a 3-bin running mean, for profiles with data starting within 20 m of the surface.
@@ -117,7 +162,7 @@ Daytime chlorophyll fluorescence near the surface is reduced by non-photochemica
 (Xing et al. 2012), so daytime maxima can appear deeper than they are; compare with night
 profiles using the sun strip.
 
-Both lines are drawn as 7-profile running medians. The readout gives each profile's own value.
+The chlorophyll-max line is drawn as a 7-profile running median. The readout gives each profile's own value.
 
 **Sun elevation** — computed for each profile's time and position with the low-precision
 solar formulae of the Astronomical Almanac (no refraction). Classes: day > −0.833°,
@@ -297,6 +342,8 @@ both frequencies so they can be compared directly.
 ## References
 
 - de Boyer Montégut, C., Madec, G., Fischer, A.S., Lazar, A., Iudicone, D. (2004). Mixed layer depth over the global ocean: An examination of profile data and a profile-based climatology. *J. Geophys. Res.* 109, C12003. <https://doi.org/10.1029/2004JC002378>
+- Holte, J., Talley, L. (2009). A new algorithm for finding mixed layer depths with applications to Argo data and Subantarctic Mode Water formation. *J. Atmos. Oceanic Technol.* 26, 1920–1939. <https://doi.org/10.1175/2009JTECHO543.1>
 - Millero, F.J., Poisson, A. (1981). International one-atmosphere equation of state of seawater. *Deep-Sea Research* 28A, 625–629. <https://doi.org/10.1016/0198-0149(81)90122-9>
+- Reichl, B.G., Adcroft, A., Griffies, S.M., Hallberg, R. (2022). A potential energy analysis of ocean surface mixed layers. *J. Geophys. Res. Oceans* 127, e2021JC018140. <https://doi.org/10.1029/2021JC018140>
 - Thyng, K.M., Greene, C.A., Hetland, R.D., Zimmerle, H.M., DiMarco, S.F. (2016). True colors of oceanography: Guidelines for effective and accurate colormap selection. *Oceanography* 29(3), 9–13. <https://doi.org/10.5670/oceanog.2016.66>
 - Xing, X., Claustre, H., Blain, S., D'Ortenzio, F., Antoine, D., Ras, J., Guinet, C. (2012). Quenching correction for in vivo chlorophyll fluorescence acquired by autonomous platforms. *Limnol. Oceanogr.: Methods* 10, 483–495. <https://doi.org/10.4319/lom.2012.10.483>
