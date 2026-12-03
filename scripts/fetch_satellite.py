@@ -299,11 +299,12 @@ def chl_layer(g, box, out, workdir):
 # --------------------------------------------------------------------------- #
 # Common: images + values at the glider
 # --------------------------------------------------------------------------- #
-def sat_block(g, var, t, lat, lon, field, err, obs, out):
+def sat_block(g, var, t, lat, lon, field, err, obs, out, rng=None):
     """field[time, lat, lon]. err: SST analysis error (same shape) or None. obs: chlorophyll
     observed mask (same shape) or None."""
     log = var == "chl"
-    rng = color_range(field, log=log)
+    if rng is None:                         # given: share another layer's colour scale (WCOFS on MUR's)
+        rng = color_range(field, log=log)
     if rng is None:
         raise ValueError(f"no {var} values in the box")
     if log:

@@ -261,6 +261,13 @@ The glider value is the mean of the 0–5 m bin over that UTC day's profiles, or
 with no data above 5 m (decimated real-time data often start around 6–10 m); the pop-up shows
 which.
 
+**WCOFS model SST** (US West Coast only) is the daily mean of the top level (0 m) of NOAA's
+West Coast Operational Forecast System, from the same run as the WCOFS currents: today and the
+forecast days, every 2nd 0.04° cell. It is drawn on MUR's colour scale for the same glider, so
+switching between the two compares like with like (values beyond MUR's range show in the end
+colours; the pop-up gives the numbers). Note the difference in what is compared: MUR is a
+*foundation* temperature (below daytime warming), the model's top level is the surface layer.
+
 **Chlorophyll** is Copernicus-GlobColour, multi-sensor, 4 km, daily, near real time. The map
 draws the gap-free (L4) field; pixels a satellite actually saw that day (in the observed-only
 L3 field on the same grid) are opaque and pixels filled by interpolation under cloud are
