@@ -309,6 +309,23 @@ The line above the strip counts the days with a satellite value, with no clear v
 fetched yet. Values are fetched once and kept; the most recent 10 days are fetched again each
 day because near-real-time values are replaced.
 
+## Other gliders: SIO Spray on Line 90
+
+The Real-time map can also show the Scripps Institution of Oceanography Spray gliders of the
+California Underwater Glider Network (CUGN; Rudnick 2016, <https://doi.org/10.21238/S8SPRAY1618>)
+that run CalCOFI Line 90 alongside the ESD transects. The layer is off by default (tick "Other
+gliders"); Spray tracks are teal and dashed and their markers are diamonds, so they cannot be
+taken for ESD gliders.
+
+The Sprays run out to about 500 km offshore, well past the ESD transects, so only the part of
+Line 90 inside 32.0–33.6°N, 117.0–119.5°W is drawn (the dashed box). The 119.5°W edge is about
+50 km past the farthest point any ESD glider has reached on Line 90 (118.95°W, amlr08, March
+2026). Each build lists SIO Spray real-time datasets on the IOOS Glider DAC that reported in the
+last 14 days (the same rule as for ESD gliders) and draws the last 7 days of track inside the box.
+A Spray whose latest fix is offshore of the cut gets no marker; the side panel says where it is.
+The pop-up gives the 0–10 m mean temperature and salinity of its latest profile inside the box.
+These are real-time data with basic quality control.
+
 ## Overview map
 
 The map on the Overview page starts with only the most recent start year in the selected region

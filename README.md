@@ -175,6 +175,7 @@ real, such as `u` equal to `v` for every dive, are left off with a note). `scrip
 (and, for gliders south of 50°S, NOAA/NSIDC near-real-time CDR sea ice concentration, G10016 v4,
 read from NSIDC's public HTTPS archive),
 plus the satellite value at the glider beside its 0–5 m temperature and 0–10 m night chlorophyll.
+`scripts/fetch_spray.py` (same step) adds the SIO CUGN Spray gliders on Line 90 inshore of 119.5°W, from the IOOS Glider DAC, for the map's "Other gliders" layer (off by default).
 `scripts/fetch_matchups.py` does the same for every deployment, one value per day, for the strip
 above the curtain (`viewer/data/<name>.sat.json`, cached in `.erddap-cache/matchups`). `realtime_map/index.html` (written by `build_site.py` from
 `scripts/currents_map.py`) draws them, with day and depth sliders.
