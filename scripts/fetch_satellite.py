@@ -17,6 +17,12 @@ field is drawn on the map; the observed-only (L3) field on the same grid says wh
 satellite actually saw that day. On the map observed pixels are opaque and interpolated ones
 faint; at the glider the value is taken from observed pixels where there are any.
 
+Sea ice (Antarctic gliders only): NOAA/NSIDC near-real-time Climate Data Record of passive
+microwave sea ice concentration, version 4 (G10016 v4; AMSR2, 25 km polar stereographic grid,
+daily, about one day behind). Passive microwave sees through cloud, so every day is complete. The
+daily hemisphere files are read from NSIDC's public HTTPS archive and resampled (nearest pixel) to
+the glider's latitude/longitude box; open water (0 %) is left transparent.
+
 Glider values: temperature is the mean of the 0-5 m bin over the day's profiles (0-10 m on days
 with no data above 5 m, as in decimated real-time files); chlorophyll is
 the mean of the 0-10 m bins over the day's night profiles (sun below the horizon), because
@@ -25,6 +31,7 @@ daytime fluorescence is lowered by non-photochemical quenching.
 import datetime as dt
 import time
 import warnings
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -48,12 +55,22 @@ CHL_L4 = "cmems_obs-oc_glo_bgc-plankton_nrt_l4-gapfree-multi-4km_P1D"
 CHL_L3 = "cmems_obs-oc_glo_bgc-plankton_nrt_l3-multi-4km_P1D"
 CHL_NAME = "Copernicus-GlobColour chlorophyll, multi-sensor 4 km daily (gap-free L4 and observed-only L3)"
 CHL_DOI = "https://doi.org/10.48670/moi-00279"
+ICE_URL = "https://noaadata.apps.nsidc.org/NOAA/G10016_V4/south/daily/{year}/"
+ICE_NAME = ("NOAA/NSIDC near-real-time Climate Data Record of passive microwave sea ice concentration, "
+            "version 4 (G10016 v4; AMSR2, 25 km, daily)")
+ICE_DOI = "https://doi.org/10.7265/tm2n-1m33"
+ICE_LAT = -50.0             # gliders south of this get the sea-ice layer
+# NSIDC Sea Ice Polar Stereographic South (EPSG:3412): Hughes 1980 ellipsoid, true scale at 70 S
+ICE_A, ICE_E, ICE_TS = 6378273.0, 0.081816153, 70.0
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) visualize-glider-data-site (+https://github.com/sciaid/visualize-glider-data-site)"
 
 # cmocean colour maps sampled at 11 stops (Thyng et al. 2016, doi:10.5670/oceanog.2016.66),
 # the same stops the curtain viewer uses
 CMAPS = {
     "thermal": ["#042333", "#0f326a", "#40349f", "#674396", "#8b538d", "#b15f82", "#d66c6c", "#f3824d", "#fca63c", "#f7d045", "#e8fa5b"],
+    # cmocean "ice" reversed, sampled from 0.98 down to 0.25 (its darkest quarter left out), so full
+    # ice is the darkest colour and every concentration stays visible on the light basemap
+    "ice": ["#e1f7f9", "#c0e6e8", "#9cd4da", "#7dc1d1", "#68aeca", "#559ac2", "#4786bb", "#4072b4", "#3e5da8", "#3e4992", "#383975"],
     "algae": ["#d7f9d0", "#b2e3a5", "#8ecf7c", "#66bb58", "#3ba83f", "#17923b", "#0d7a3f", "#11633b", "#134d33", "#11372a", "#0b2219"],
 }
 
@@ -297,11 +314,92 @@ def chl_layer(g, box, out, workdir):
 
 
 # --------------------------------------------------------------------------- #
+# Sea ice (Southern Hemisphere)
+# --------------------------------------------------------------------------- #
+def ps_south_xy(lat, lon):
+    """Latitude/longitude (degrees) -> x, y (m) on the NSIDC south polar stereographic grid
+    (EPSG:3412; Snyder 1987, eqs. 15-9 and 21-33 to 21-36, as in NSIDC's polar_convert)."""
+    e = ICE_E
+    phi, lam, phc = np.radians(np.abs(lat)), np.radians(lon), np.radians(ICE_TS)
+    t = np.tan(np.pi / 4 - phi / 2) / ((1 - e * np.sin(phi)) / (1 + e * np.sin(phi))) ** (e / 2)
+    tc = np.tan(np.pi / 4 - phc / 2) / ((1 - e * np.sin(phc)) / (1 + e * np.sin(phc))) ** (e / 2)
+    mc = np.cos(phc) / np.sqrt(1 - e * e * np.sin(phc) ** 2)
+    rho = ICE_A * mc * t / tc
+    return rho * np.sin(lam), rho * np.cos(lam)
+
+
+def _ice_files(today, n):
+    """The newest n daily file names (with their dates) from the archive listing."""
+    import re
+    names = []
+    for year in sorted({today.year, (today - dt.timedelta(days=n + 5)).year}):
+        req = urllib.request.Request(ICE_URL.format(year=year), headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                html = r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:                    # a new year's folder that does not exist yet
+                continue
+            raise
+        names += [(year, m.group(0), m.group(1)) for m in
+                  re.finditer(r"sic_pss25_(\d{8})_[a-z0-9]+_icdr_v\d+r\d+\.nc", html)]
+    names = sorted(set(names), key=lambda x: x[2])
+    return names[-n:]
+
+
+def ice_layer(g, box, out, workdir):
+    """Daily sea ice concentration (%) around the glider for the newest SAT_DAYS days."""
+    lat0, lat1, lon0, lon1 = box
+    today = dt.datetime.now(dt.timezone.utc).date()
+    files = _ice_files(today, SAT_DAYS)
+    if not files:
+        raise ValueError("no sea-ice files listed")
+    d = Path(workdir) / "seaice"                   # shared by all gliders in this run
+    d.mkdir(parents=True, exist_ok=True)
+    # target grid: about 5 km steps, so the 25 km pixels show as blocks rather than being smoothed
+    lat = np.arange(lat0, lat1 + 1e-9, 0.05)
+    lon = np.arange(lon0, lon1 + 1e-9, 0.05 / max(0.2, np.cos(np.radians(g["lat"]))))
+    LA, LO = np.meshgrid(lat, lon, indexing="ij")
+    tx, ty = ps_south_xy(LA, LO)
+    t, field = [], []
+    for year, name, ymd in files:
+        path = d / name
+        if not path.exists():
+            _get(ICE_URL.format(year=year) + name, path)
+        with netCDF4.Dataset(path) as ds:
+            x, y = _f(ds["x"]), _f(ds["y"])
+            c = np.squeeze(_f(ds["cdr_seaice_conc"]))           # fraction 0-1 (scale_factor applied)
+            sup = ds.groups.get("cdr_supplementary")
+            surf = np.squeeze(sup["surface_type_mask"][:]) if sup is not None and "surface_type_mask" in sup.variables else None
+        if np.nanmax(c) > 1.5:                                   # in case a reader leaves the scaling off
+            c = c / 100.0
+        c = np.where((c >= 0) & (c <= 1), c * 100.0, np.nan)
+        if surf is not None:
+            c = np.where(np.asarray(surf) == 50, c, np.nan)       # ocean only (no land, coast, lakes)
+        dx, dy = float(x[1] - x[0]), float(y[1] - y[0])
+        q = np.rint((tx - x[0]) / dx).astype(int)
+        r = np.rint((ty - y[0]) / dy).astype(int)
+        ok = (q >= 0) & (q < x.size) & (r >= 0) & (r < y.size)
+        f = np.full(LA.shape, np.nan)
+        f[ok] = c[r[ok], q[ok]]
+        day = dt.datetime.strptime(ymd, "%Y%m%d").replace(tzinfo=dt.timezone.utc) + dt.timedelta(hours=12)
+        t.append(day.timestamp())
+        field.append(f)
+    field = np.array(field)
+    alpha = np.where(field > 0, 0.85, 0.0)                       # open water stays transparent
+    b = sat_block(g, "ice", np.array(t), lat, lon, field, None, None, out, rng=[0.0, 100.0],
+                  cmap="ice", alpha=alpha)
+    b.update(source=ICE_NAME, url=ICE_DOI)
+    return b
+
+
+# --------------------------------------------------------------------------- #
 # Common: images + values at the glider
 # --------------------------------------------------------------------------- #
-def sat_block(g, var, t, lat, lon, field, err, obs, out, rng=None):
+def sat_block(g, var, t, lat, lon, field, err, obs, out, rng=None, cmap=None, alpha=None):
     """field[time, lat, lon]. err: SST analysis error (same shape) or None. obs: chlorophyll
-    observed mask (same shape) or None."""
+    observed mask (same shape) or None. cmap: colour map name (default thermal, algae for
+    chlorophyll). alpha: per-pixel opacity [time, lat, lon] (default from obs, else opaque)."""
     log = var == "chl"
     if rng is None:                         # given: share another layer's colour scale (WCOFS on MUR's)
         rng = color_range(field, log=log)
@@ -319,9 +417,9 @@ def sat_block(g, var, t, lat, lon, field, err, obs, out, rng=None):
         if not np.isfinite(f).any():
             continue
         img = f"sat/{g['name']}_{var}_{d}.png"
-        alpha = None if obs is None else np.where(obs[k], 0.9, 0.4)
+        a = alpha[k] if alpha is not None else None if obs is None else np.where(obs[k], 0.9, 0.4)
         write_png(sat_dir / Path(img).name, lat, lon, f, rng[0], rng[1],
-                  "algae" if log else "thermal", log=log, alpha=alpha)
+                  cmap or ("algae" if log else "thermal"), log=log, alpha=a)
         day = {"date": d, "img": img}
         if obs is not None:
             day["observedFrac"] = round(float(obs[k][np.isfinite(f)].mean()), 3)
