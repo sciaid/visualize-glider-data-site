@@ -17,6 +17,7 @@ reached on Line 90 (amlr08, March 2026, 118.95 W).
 import csv
 import datetime as dt
 import io
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -71,15 +72,19 @@ def candidates(now):
 
 def spray(ds_id, now):
     since = dt.datetime.fromtimestamp(now - TRACK_DAYS * 86400, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    rows = _csv(f"{ERDDAP}/tabledap/{ds_id}.csv?profile_id,time,latitude,longitude"
-                f"&time>={since}&distinct()")
+    try:
+        rows = _csv(f"{ERDDAP}/tabledap/{ds_id}.csv?profile_id,time,latitude,longitude"
+                    f"&time>={since}&distinct()")
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:                # ERDDAP answers 404 when nothing matches
+            raise
+        rows = []
     fixes = sorted({(_t(r["time"]), float(r["latitude"]), float(r["longitude"]), r["profile_id"])
                     for r in rows if r["latitude"] not in ("", "NaN") and r["longitude"] not in ("", "NaN")})
     g = {"name": ds_id.split("T")[0], "dataset": ds_id, "url": f"{ERDDAP}/tabledap/{ds_id}.html",
          "segments": [], "inBox": False}
-    if not fixes:
-        g["reason"] = f"no positions in the last {TRACK_DAYS} days"
-        return g
+    if not fixes:                          # reported within OUT_DAYS but not in the last week:
+        return None                        # recovered, nothing to draw
     t, la, lo, _ = fixes[-1]
     g.update(time=int(t), lat=round(la, 4), lon=round(lo, 4), inBox=_inside(la, lo))
     seg = []
@@ -111,7 +116,9 @@ def spray_gliders(now=None):
     out = []
     for ds_id in candidates(now):
         try:
-            out.append(spray(ds_id, now))
+            g = spray(ds_id, now)
+            if g:
+                out.append(g)
         except Exception as exc:
             out.append({"name": ds_id.split("T")[0], "dataset": ds_id, "segments": [], "inBox": False,
                         "reason": f"could not be read ({type(exc).__name__})"})
