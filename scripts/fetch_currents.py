@@ -31,6 +31,7 @@ import os
 import sys
 import tempfile
 import traceback
+import warnings
 import multiprocessing as mp
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
@@ -286,6 +287,7 @@ def wcofs_currents(g):
     jj = np.where((lat >= lat0) & (lat <= lat1))[0]; ii = np.where((lon >= lon0) & (lon <= lon1))[0]
     j0, j1, i0, i1 = jj.min(), jj.max() + 1, ii.min(), ii.max() + 1
     sl = (0, slice(0, nz), slice(j0, j1, WCOFS_STRIDE), slice(i0, i1, WCOFS_STRIDE))
+    sl_t = (0, 0, slice(j0, j1, WCOFS_STRIDE), slice(i0, i1, WCOFS_STRIDE))      # top level (0 m) temperature
     steps = [("n", h) for h in range(3, 25, 3)] + [("f", h) for h in range(3, 73, 3)]
 
     def get(step):
@@ -297,7 +299,11 @@ def wcofs_currents(g):
                                          only_use_python_datetimes=True)[0]
                     u = np.ma.filled(ds["u_eastward"][sl].astype("f8"), np.nan)
                     v = np.ma.filled(ds["v_northward"][sl].astype("f8"), np.nan)
-                return t.replace(tzinfo=dt.timezone.utc), u, v
+                    try:
+                        sst = np.ma.filled(ds["temp"][sl_t].astype("f8"), np.nan)
+                    except (OSError, IndexError, KeyError):
+                        sst = None
+                return t.replace(tzinfo=dt.timezone.utc), u, v, sst
             except OSError:
                 if attempt == 2:
                     return None
@@ -306,7 +312,7 @@ def wcofs_currents(g):
     if not got:
         raise RuntimeError("no WCOFS files could be read")
     by_day = {}
-    for t, u, v in got:
+    for t, u, v, _ in got:
         by_day.setdefault(t.date(), []).append((u, v))
     days = sorted(d for d, xs in by_day.items() if len(xs) >= 6)      # at least 6 of 8 three-hourly steps
     times = [dt.datetime(d.year, d.month, d.day) for d in days]
@@ -316,6 +322,18 @@ def wcofs_currents(g):
                       str(dt.datetime.now(dt.timezone.utc).date()))
     out.update({"source": WCOFS_NAME, "dataset": f"WCOFS {run:%Y-%m-%d} 03Z run", "doi": WCOFS_URL,
                 "run": f"{run:%Y-%m-%d %H:%M} UTC", "steps": len(got)})
+    # daily-mean surface temperature (0 m level), drawn as the "WCOFS SST" layer by the parent
+    sst_day = {}
+    for t, _, _, sst in got:
+        if sst is not None:
+            sst_day.setdefault(t.date(), []).append(sst)
+    sdays = sorted(d for d, xs in sst_day.items() if len(xs) >= 6)
+    if sdays:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            F = np.stack([np.nanmean(sst_day[d], axis=0) for d in sdays])
+        out["sstField"] = {"t": [dt.datetime(d.year, d.month, d.day, 12, tzinfo=dt.timezone.utc).timestamp() for d in sdays],
+                           "lat": lat[j0:j1:WCOFS_STRIDE], "lon": lon[i0:i1:WCOFS_STRIDE], "field": F}
     return out
 
 
@@ -478,6 +496,21 @@ def main(argv=None):
                 except Exception as exc:
                     traceback.print_exc()
                     result["notes"].append(f"{g['name']}: satellite {'SST' if var == 'sst' else 'chlorophyll'} failed ({type(exc).__name__}).")
+            f = (g.get("wcofs") or {}).pop("sstField", None)
+            if f is not None:
+                try:
+                    # same colour scale as MUR, so switching between them compares like with like
+                    # (WCOFS values outside MUR's 2-98% range show at the end colours; the pop-up has the numbers)
+                    mur = (g.get("sat") or {}).get("sst")
+                    b = sat.sat_block(g, "sstw", np.asarray(f["t"]), np.asarray(f["lat"]), np.asarray(f["lon"]),
+                                      np.asarray(f["field"]), None, None, out, rng=mur["range"] if mur else None)
+                    b.update(source=WCOFS_NAME + ", top level (0 m)", url=WCOFS_URL, model=True)
+                    g.setdefault("sat", {})["sstw"] = b
+                    last = [d for d in b["days"] if "atGlider" in d][-1:]
+                    print(f"    WCOFS SST: {len(b['days'])} days" + (f", at glider {last[0]['date']}: {last[0]['atGlider']['v']}" if last else ""))
+                except Exception as exc:
+                    traceback.print_exc()
+                    result["notes"].append(f"{g['name']}: WCOFS SST failed ({type(exc).__name__}).")
             result["gliders"].append(g)
             write_result(out, dict(result, gliders=result["gliders"] + gs[len(result["gliders"]):]))
     write_result(out, result)

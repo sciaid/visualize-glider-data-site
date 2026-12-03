@@ -66,7 +66,8 @@ HTML = r"""<!DOCTYPE html>
 
   <h2>Satellite, surface</h2>
   <label class="line"><input type="radio" name="sat" value="" checked> Off</label>
-  <label class="line"><input type="radio" name="sat" value="sst"> Sea surface temperature (MUR)</label>
+  <label class="line"><input type="radio" name="sat" value="sst"> Sea surface temperature (MUR, satellite)</label>
+  <label class="line"><input type="radio" name="sat" value="sstw"> Sea surface temperature (WCOFS model, with forecast)</label>
   <label class="line"><input type="radio" name="sat" value="chl"> Chlorophyll (GlobColour)</label>
   <div>Day: <select id="satDay"></select></div>
   <div class="muted" id="satNote"></div>
@@ -225,7 +226,8 @@ HTML = r"""<!DOCTYPE html>
 
   // ---- satellite SST / chlorophyll: one image per glider box and day
   const CMAPS = __CMAPS__;
-  const SATV = { sst: { name: 'SST', unit: '°C', dig: 1 }, chl: { name: 'Chlorophyll', unit: 'mg m⁻³', dig: 2 } };
+  const SATV = { sst: { name: 'SST', unit: '°C', dig: 1 }, sstw: { name: 'WCOFS SST', unit: '°C', dig: 1 },
+                 chl: { name: 'Chlorophyll', unit: 'mg m⁻³', dig: 2 } };
   const satDayEl = document.getElementById('satDay');
   let SAT = '';
   const satDates = v => [...new Set(G.flatMap(g => g.sat && g.sat[v] ? g.sat[v].days.map(d => d.date) : []))].sort();
@@ -252,7 +254,7 @@ HTML = r"""<!DOCTYPE html>
       if (d.observedFrac != null) notes.push(`${g.name}: ${(100 * d.observedFrac).toFixed(0)}% of the box observed that day`);
     });
     document.getElementById('satNote').textContent = SAT ? (notes.join(' · ') ||
-      (SAT === 'chl' ? 'Opaque = a satellite saw it that day; faint = filled by interpolation (clouds).' : 'Gap-free analysis; clouds are filled from other days and sensors.')) : '';
+      (SAT === 'chl' ? 'Opaque = a satellite saw it that day; faint = filled by interpolation (clouds).' : SAT === 'sstw' ? 'Model daily mean of the top level (0 m), today and forecast days; same colour scale as MUR.' : 'Gap-free analysis; clouds are filled from other days and sensors.')) : '';
     satLegend();
   }
   const satLeg = L.control({ position: 'bottomleft' });
@@ -264,7 +266,7 @@ HTML = r"""<!DOCTYPE html>
     if (!gs.length) { el.style.display = 'none'; return; }
     const cm = SAT === 'chl' ? CMAPS.algae : CMAPS.thermal, v = SATV[SAT];
     el.style.display = '';
-    el.innerHTML = `<b>Satellite ${SAT === 'sst' ? 'SST' : 'chlorophyll'}</b>${SAT === 'chl' ? ' (log scale)' : ''}` +
+    el.innerHTML = `<b>${SAT === 'sst' ? 'Satellite SST (MUR)' : SAT === 'sstw' ? 'WCOFS model SST' : 'Satellite chlorophyll'}</b>${SAT === 'chl' ? ' (log scale)' : ''}` +
       `<div class="ramp">${cm.map(c => `<span style="background:${c}"></span>`).join('')}</div>` +
       gs.map(g => { const r = g.sat[SAT].range; return `<div>${esc(g.name)}: ${r[0].toFixed(v.dig)} → ${r[1].toFixed(v.dig)} ${v.unit}</div>`; }).join('') +
       (SAT === 'chl' ? '<div class="muted">faint = interpolated under cloud</div>' : '');
@@ -319,12 +321,13 @@ HTML = r"""<!DOCTYPE html>
     if (g.sat || g.surface) {
       const date = satDayEl.value, s = (g.surface || {})[date] || {};
       rows += `<tr><td colspan="2" style="padding-top:6px;color:inherit"><b>Satellite vs glider, ${date ? esc(fmtDate(date)) : '—'}</b></td></tr>`;
-      const sd = satDay(g, 'sst'), cd = satDay(g, 'chl');
+      const sd = satDay(g, 'sst'), wd = satDay(g, 'sstw'), cd = satDay(g, 'chl');
       const at = (d, v) => !d || !d.atGlider ? '—' : `${d.atGlider.v.toFixed(SATV[v].dig)}` +
         (d.atGlider.err != null ? ` ± ${d.atGlider.err.toFixed(1)}` : '') + ` ${SATV[v].unit}` +
         (d.atGlider.observed === true ? ' (observed)' : d.atGlider.observed === false ? ' (interpolated, no clear view)' : '') +
         (d.atGlider.fromGlider ? '' : ' <span class="muted">at latest fix</span>');
       rows += `<tr><td>SST, satellite</td><td>${at(sd, 'sst')}</td></tr>` +
+              (g.sat && g.sat.sstw ? `<tr><td>SST, WCOFS model</td><td>${at(wd, 'sstw')}</td></tr>` : '') +
               `<tr><td>Glider 0–${s.Tdepth || 5} m</td><td>${s.T != null ? s.T.toFixed(1) + ' °C' : '—'}${s.nProfiles ? ` <span class="muted">${s.nProfiles} profiles</span>` : ''}</td></tr>` +
               `<tr><td>Chl, satellite</td><td>${at(cd, 'chl')}</td></tr>` +
               `<tr><td>Glider 0–10 m, night</td><td>${s.chl != null ? s.chl.toFixed(2) + ' mg m⁻³' : s.nProfiles ? (s.nNight ? '—' : 'no night profiles') : '—'}${s.nNight ? ` <span class="muted">${s.nNight} profiles</span>` : ''}</td></tr>`;
@@ -357,7 +360,7 @@ HTML = r"""<!DOCTYPE html>
   if (anyM('wcofs')) { const m = anyM('wcofs').wcofs; src.push(`Model: <a href="${m.doi}" target="_blank">${esc(m.source)}</a>, run of ${esc(m.run)}.`); }
   if (G.some(g => g.hfr)) src.push(`Observed: ${esc(G.find(g => g.hfr).hfr.source)}.`);
   if (G.some(g => g.dac && g.dac.status === 'ok')) src.push('Glider-measured: u and v from each real-time dataset on the IOOS Glider DAC.');
-  ['sst', 'chl'].forEach(v => { const g = G.find(g => g.sat && g.sat[v]); if (g) src.push(`Satellite: <a href="${g.sat[v].url}" target="_blank">${esc(g.sat[v].source)}</a>.`); });
+  ['sst', 'sstw', 'chl'].forEach(v => { const g = G.find(g => g.sat && g.sat[v]); if (g) src.push(`${v === 'sstw' ? 'Model SST' : 'Satellite'}: <a href="${g.sat[v].url}" target="_blank">${esc(g.sat[v].source)}</a>.`); });
   if (C.made) src.push(`Updated ${esc(C.made)} by the daily site build.`);
   document.getElementById('sources').innerHTML = src.join('<br>');
 
