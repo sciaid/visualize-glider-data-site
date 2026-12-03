@@ -171,7 +171,9 @@ depth-averaged currents for the last 7 days (`u`, `v` from the real-time dataset
 `fetch_erddap.py` keeps in each real-time grid as `dac_u`, `dac_v`, ...; values that cannot be
 real, such as `u` equal to `v` for every dive, are left off with a note). `scripts/fetch_satellite.py`
 (called from the same step) adds satellite SST (MUR, CoastWatch ERDDAP) and chlorophyll
-(Copernicus-GlobColour gap-free and observed-only) images around each glider for the last 7 days,
+(Copernicus-GlobColour gap-free and observed-only) images around each glider for the last 7 days
+(and, for gliders south of 50°S, NOAA/NSIDC near-real-time CDR sea ice concentration, G10016 v4,
+read from NSIDC's public HTTPS archive),
 plus the satellite value at the glider beside its 0–5 m temperature and 0–10 m night chlorophyll.
 `scripts/fetch_matchups.py` does the same for every deployment, one value per day, for the strip
 above the curtain (`viewer/data/<name>.sat.json`, cached in `.erddap-cache/matchups`). `realtime_map/index.html` (written by `build_site.py` from

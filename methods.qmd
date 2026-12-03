@@ -278,6 +278,16 @@ is lowered by non-photochemical quenching. Expect differences: the satellite see
 optical depth, misses subsurface chlorophyll maxima, uses a different method (ocean colour vs
 fluorescence), and in the Southern Ocean has few clear views.
 
+**Sea ice concentration** (gliders south of 50°S only) is the NOAA/NSIDC near-real-time Climate
+Data Record of passive microwave sea ice concentration, version 4 (G10016 v4; Meier et al.,
+<https://doi.org/10.7265/tm2n-1m33>): AMSR2 brightness temperatures, 25 km polar stereographic
+grid, daily, about one day behind. Passive microwave sees through cloud, so every day is complete.
+The daily hemisphere files are read from NSIDC's public archive and each 25 km pixel is drawn as it
+is (nearest pixel, no smoothing) on the glider's map box; land, coast and lake pixels are left out
+and open water (0 %) is left clear. The CDR sets concentrations below 10 % to 0, and values near
+the ice edge and the coast are the least certain. The pop-up gives the concentration at the
+glider's position that day.
+
 Satellite positions are each day's median glider position (night positions for chlorophyll),
 and the median of the satellite pixels within 5 km of it.
 

@@ -496,6 +496,15 @@ def main(argv=None):
                 except Exception as exc:
                     traceback.print_exc()
                     result["notes"].append(f"{g['name']}: satellite {'SST' if var == 'sst' else 'chlorophyll'} failed ({type(exc).__name__}).")
+            if g["lat"] < sat.ICE_LAT:
+                try:
+                    g.setdefault("sat", {})["ice"] = b = isolated(sat.ice_layer, g, box(g), out, tmp)
+                    last = [d for d in b["days"] if "atGlider" in d][-1:]
+                    print(f"    sea ice: {len(b['days'])} days ({b['days'][0]['date']} to {b['days'][-1]['date']})"
+                          + (f", at glider {last[0]['date']}: {last[0]['atGlider']['v']:.0f} %" if last else ""))
+                except Exception as exc:
+                    traceback.print_exc()
+                    result["notes"].append(f"{g['name']}: sea ice failed ({type(exc).__name__}).")
             f = (g.get("wcofs") or {}).pop("sstField", None)
             if f is not None:
                 try:
