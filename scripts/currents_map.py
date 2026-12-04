@@ -76,6 +76,10 @@ HTML = r"""<!DOCTYPE html>
   <h2>Track</h2>
   <label class="line"><input type="checkbox" id="tOn" checked> Glider tracks</label>
 
+  <h2>Other gliders</h2>
+  <label class="line"><input type="checkbox" id="sOn"> SIO Spray gliders (CUGN), Line 90 inshore of 119.5°W</label>
+  <div class="muted" id="sprayNote"></div>
+
   <h2>Sources</h2>
   <div class="muted" id="sources"></div>
   <div id="notes"></div>
@@ -358,6 +362,47 @@ HTML = r"""<!DOCTYPE html>
   };
   legend.addTo(map);
 
+  // ---- SIO Spray gliders (CUGN, Line 90), off by default; only the part inshore of the cut is drawn
+  const SP = C.spray || null, SPRAY_COLOR = '#0f7b7b';
+  const sprayLayer = L.layerGroup();
+  const sprayIcon = L.divIcon({ className: '', iconSize: [14, 14], iconAnchor: [7, 7],
+    html: `<div style="width:10px;height:10px;margin:2px;background:${SPRAY_COLOR};border:2px solid #fff;transform:rotate(45deg);box-shadow:0 0 0 1px ${SPRAY_COLOR}"></div>` });
+  function sprayPopup(s) {
+    const li = s.lastIn;
+    return `<b>${esc(s.name)}</b> <span class="muted">SIO Spray, not an ESD glider</span><table>` +
+      `<tr><td>Last fix</td><td>${fmtT(s.time)}</td></tr><tr><td>Position</td><td>${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}</td></tr>` +
+      (li ? `<tr><td>Latest profile in box</td><td>${fmtT(li.time)}</td></tr>` +
+            `<tr><td>0–10 m temperature</td><td>${li.T != null ? li.T.toFixed(2) + ' °C' : '—'}</td></tr>` +
+            `<tr><td>0–10 m salinity</td><td>${li.S != null ? li.S.toFixed(2) : '—'}</td></tr>` : '') +
+      `</table><div class="muted">California Underwater Glider Network (Scripps). <a href="${s.url}" target="_blank">Real-time data on the Glider DAC</a></div>`;
+  }
+  function drawSpray() {
+    sprayLayer.clearLayers();
+    const note = document.getElementById('sprayNote');
+    if (!SP) { note.textContent = 'Spray data not available in this build.'; return; }
+    const b = SP.box;
+    L.rectangle([[b[0], b[2]], [b[1], b[3]]], { color: SPRAY_COLOR, weight: 1, dashArray: '4 4', fill: false, interactive: false }).addTo(sprayLayer);
+    const lines = [];
+    SP.gliders.forEach(s => {
+      s.segments.forEach(seg => L.polyline(seg, { color: SPRAY_COLOR, weight: 2.5, dashArray: '6 4' }).addTo(sprayLayer));
+      if (s.lat == null) { lines.push(`${esc(s.name)}: ${esc(s.reason || 'no data')}`); return; }
+      const ageH = (Date.now() / 1000 - s.time) / 3600, age = ageH < 48 ? ageH.toFixed(0) + ' h' : (ageH / 24).toFixed(1) + ' days';
+      if (s.inBox) {
+        const mk = L.marker([s.lat, s.lon], { icon: sprayIcon }).addTo(sprayLayer);
+        mk.bindTooltip(s.name, { permanent: true, direction: 'right', offset: [8, 0] });
+        mk.bindPopup(sprayPopup(s));
+        lines.push(`${esc(s.name)}: last fix ${age} ago`);
+      } else {
+        lines.push(`${esc(s.name)}: offshore of the cut (last fix ${Math.abs(s.lon).toFixed(2)}°W, ${age} ago)` +
+                   (s.segments.length ? '; its track inside the box is shown' : ''));
+      }
+    });
+    note.innerHTML = (lines.length ? lines.join('<br>') : 'No Spray glider out on this part of Line 90.') +
+      `<br>Dashed box: the part of Line 90 shown (to ${Math.abs(b[2])}°W). Last ${SP.trackDays} days of track.`;
+  }
+  document.getElementById('sOn').onchange = e => { if (e.target.checked) { drawSpray(); sprayLayer.addTo(map);
+    if (SP) { const b = SP.box, v = map.getBounds(), bb = L.latLngBounds([[b[0], b[2]], [b[1], b[3]]]); if (!v.contains(bb)) map.fitBounds(v.extend(bb), { padding: [10, 10] }); } } else { map.removeLayer(sprayLayer); document.getElementById('sprayNote').textContent = ''; } };
+
   // ---- sources
   const src = [];
   if (anyM('model')) { const m = anyM('model').model; src.push(`Model: <a href="${m.doi}" target="_blank">${esc(m.source)}</a>, run of ${esc(m.today)}.`); }
@@ -365,6 +410,7 @@ HTML = r"""<!DOCTYPE html>
   if (G.some(g => g.hfr)) src.push(`Observed: ${esc(G.find(g => g.hfr).hfr.source)}.`);
   if (G.some(g => g.dac && g.dac.status === 'ok')) src.push('Glider-measured: u and v from each real-time dataset on the IOOS Glider DAC.');
   ['sst', 'sstw', 'chl', 'ice'].forEach(v => { const g = G.find(g => g.sat && g.sat[v]); if (g) src.push(`${v === 'sstw' ? 'Model SST' : v === 'ice' ? 'Sea ice' : 'Satellite'}: <a href="${g.sat[v].url}" target="_blank">${esc(g.sat[v].source)}</a>.`); });
+  if (SP) src.push(`Other gliders: <a href="${SP.url}" target="_blank">${esc(SP.source)}</a> (<a href="${SP.doi}" target="_blank">Rudnick 2016</a>).`);
   if (C.made) src.push(`Updated ${esc(C.made)} by the daily site build.`);
   document.getElementById('sources').innerHTML = src.join('<br>');
 

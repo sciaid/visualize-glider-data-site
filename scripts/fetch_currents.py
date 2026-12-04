@@ -42,6 +42,7 @@ import numpy as np
 import netCDF4
 
 import fetch_satellite as sat
+import fetch_spray
 
 MODEL_DATASET = "cmems_mod_glo_phy-cur_anfc_0.083deg_P1D-m"      # daily mean uo, vo on depth levels
 MODEL_NAME = "Copernicus Marine global analysis and forecast (1/12°, daily means)"
@@ -437,6 +438,17 @@ def main(argv=None):
     result = {"made": made, "gliders": [], "notes": []}
     gs = gliders(a.cache)
     print(f"{len(gs)} active real-time gliders")
+    try:                                    # SIO Spray gliders on Line 90 (map layer, off by default)
+        result["spray"] = fetch_spray.spray_gliders()
+        for sg in result["spray"]["gliders"]:
+            print(f"  Spray {sg['dataset']}: " + (f"last fix {sg['lat']:.3f}, {sg['lon']:.3f}, "
+                  f"{'inside' if sg['inBox'] else 'outside'} the Line 90 box, {len(sg['segments'])} track pieces"
+                  if "lat" in sg else sg.get("reason", "")))
+        if not result["spray"]["gliders"]:
+            print("  Spray: none out on this part of Line 90")
+    except Exception as exc:
+        traceback.print_exc()
+        result["notes"].append(f"SIO Spray gliders could not be listed ({type(exc).__name__}).")
     # the gliders, their tracks and their own measured currents go out first, so the map still
     # lists them if every outside source fails
     write_result(out, dict(result, gliders=gs))
