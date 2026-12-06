@@ -36,9 +36,9 @@ jobs:
     outputs:
       erddap_errors: ${{ steps.erddap.outputs.errors }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -46,21 +46,46 @@ jobs:
       - run: pip install -r requirements.txt
 
       # Gridded ERDDAP downloads, kept between runs so only new or changed datasets are fetched
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .erddap-cache
           key: erddap-${{ github.run_id }}
           restore-keys: erddap-
 
+      # When the whole ERDDAP server is unreachable (e.g. HTTP 502), the report job only fails
+      # (and emails) once that has happened OUTAGE_ALERT_RUNS builds in a row; shorter outages show
+      # as a warning on the run. The count is kept in the ERDDAP cache between runs. Failures of
+      # individual datasets still fail the report job straight away.
       - name: Download new or updated datasets from ERDDAP
         id: erddap
+        env:
+          OUTAGE_ALERT_RUNS: "3"
         run: |
           python scripts/fetch_erddap.py .erddap-cache --repo-index viewer/data/index.json
           python - <<'EOF' >> "$GITHUB_OUTPUT"
-          import json, pathlib
-          p = pathlib.Path(".erddap-cache/ERDDAP/status.json")
+          import json, os, pathlib, sys
+          d = pathlib.Path(".erddap-cache/ERDDAP")
+          p, streak_file = d / "status.json", d / "outage_streak.txt"
           s = json.loads(p.read_text()) if p.exists() else {"errors": ["no status written"]}
-          print(f"errors={len(s.get('errors', []))}")
+          errors = len(s.get("errors", []))
+          if s.get("listing_failed"):
+              try:
+                  streak = int(streak_file.read_text().strip()) + 1
+              except (OSError, ValueError):
+                  streak = 1
+              limit = int(os.environ["OUTAGE_ALERT_RUNS"])
+              if streak < limit:
+                  errors = 0
+                  print(f"::warning::ERDDAP unreachable ({streak} run(s) in a row); "
+                        f"no email until {limit} in a row. Site published with the previous data.",
+                        file=sys.stderr)
+              else:
+                  print(f"::error::ERDDAP unreachable for {streak} runs in a row.", file=sys.stderr)
+          else:
+              streak = 0
+          d.mkdir(parents=True, exist_ok=True)
+          streak_file.write_text(str(streak))
+          print(f"errors={errors}")
           EOF
 
       # Currents around the gliders that are out now, for the real-time map. Model currents need the
@@ -89,7 +114,7 @@ jobs:
       - uses: quarto-dev/quarto-actions/setup@v2
       - name: Render
         run: quarto render
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
@@ -114,9 +139,10 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
 
-  # Runs after publishing: fails (so GitHub emails you) if any ERDDAP dataset could not be updated.
+  # Runs after publishing: fails (so GitHub emails you) if any ERDDAP dataset could not be updated,
+  # or if the ERDDAP server has been unreachable for OUTAGE_ALERT_RUNS builds in a row.
   # The site is still published with the previous version of those datasets.
   report:
     needs: [build, deploy]
@@ -127,5 +153,5 @@ jobs:
         run: |
           echo "ERDDAP problems: ${{ needs.build.outputs.erddap_errors }}"
           test "${{ needs.build.outputs.erddap_errors }}" = "0" || {
-            echo "Some ERDDAP datasets could not be updated; see the build log ('Download new or updated datasets')."
+            echo "ERDDAP data could not be updated (server down 3+ runs in a row, or individual datasets failed); see the build log ('Download new or updated datasets')."
             exit 1; }
