@@ -48,6 +48,14 @@ MUR_ERDDAP = "https://coastwatch.pfeg.noaa.gov/erddap/griddap/jplMURSST41"
 MUR_NAME = "MUR SST v4.1 (NASA JPL, 0.01°, daily, gap-free), via NOAA CoastWatch ERDDAP"
 MUR_URL = "https://podaac.jpl.nasa.gov/dataset/MUR-JPL-L4-GLOB-v4.1"
 MUR_STRIDE = 2              # every 2nd 0.01 deg pixel (~2 km)
+# NOAA Coral Reef Watch CoralTemp v3.1: night-only SST and SST anomaly, 0.05 deg, daily, gap-free.
+# Same CoastWatch server as MUR; the latitude axis runs north to south.
+CRW_ERDDAP = "https://coastwatch.pfeg.noaa.gov/erddap/griddap/NOAA_DHW"
+CRW_NAME = ("NOAA Coral Reef Watch CoralTemp v3.1 night-only SST (0.05°, daily, gap-free), "
+            "via NOAA CoastWatch ERDDAP (MUR was not available)")
+CRW_ANOM_NAME = ("NOAA Coral Reef Watch CoralTemp v3.1 night-only SST anomaly (0.05°, daily; "
+                 "relative to the 1985-2012 climatology), via NOAA CoastWatch ERDDAP")
+CRW_URL = "https://coralreefwatch.noaa.gov/satellite/coraltemp.php"
 OSTIA = "METOFFICE-GLO-SST-L4-NRT-OBS-SST-V2"       # Copernicus Marine; fallback when ERDDAP refuses
 OSTIA_NAME = "OSTIA SST (UK Met Office, 0.05°, daily, gap-free), via Copernicus Marine (MUR was not available)"
 OSTIA_DOI = "https://doi.org/10.48670/moi-00165"
@@ -71,6 +79,8 @@ CMAPS = {
     # cmocean "ice" reversed, sampled from 0.98 down to 0.25 (its darkest quarter left out), so full
     # ice is the darkest colour and every concentration stays visible on the light basemap
     "ice": ["#e1f7f9", "#c0e6e8", "#9cd4da", "#7dc1d1", "#68aeca", "#559ac2", "#4786bb", "#4072b4", "#3e5da8", "#3e4992", "#383975"],
+    # cmocean "balance", sampled from 0.08 to 0.92; the middle (0 anomaly) is near white
+    "balance": ["#283784", "#0d5bbe", "#3686ba", "#71a8bd", "#b6c9cf", "#f1eceb", "#dfbbb0", "#cf8970", "#bf573a", "#a31f25", "#700e27"],
     "algae": ["#d7f9d0", "#b2e3a5", "#8ecf7c", "#66bb58", "#3ba83f", "#17923b", "#0d7a3f", "#11633b", "#134d33", "#11372a", "#0b2219"],
 }
 
@@ -224,13 +234,55 @@ def _get(url, path, tries=3):
 
 
 def sst_layer(g, box, out, workdir):
-    """MUR from the CoastWatch ERDDAP; if that server refuses (it sometimes answers 403 to the
-    build machines), OSTIA from Copernicus Marine instead."""
+    """MUR from the CoastWatch ERDDAP. If MUR fails, Coral Reef Watch CoralTemp (also 0.05 deg,
+    night-only); if that fails too (the same server sometimes answers 403 to the build machines),
+    OSTIA from Copernicus Marine."""
     try:
         return mur_layer(g, box, out, workdir)
     except Exception as exc:
-        print(f"    MUR not available ({type(exc).__name__}: {exc}); using OSTIA", flush=True)
+        print(f"    MUR not available ({type(exc).__name__}: {exc}); trying Coral Reef Watch", flush=True)
+    try:
+        return crw_sst_layer(g, box, out, workdir)
+    except Exception as exc:
+        print(f"    Coral Reef Watch not available ({type(exc).__name__}: {exc}); using OSTIA", flush=True)
         return ostia_layer(g, box, out, workdir)
+
+
+def _crw_read(g, box, workdir):
+    """CoralTemp SST and SST anomaly for the last SAT_DAYS days, downloaded once per glider (the
+    SST fallback and the anomaly layer share the file)."""
+    fn = Path(workdir) / f"{g['name']}_crw.nc"
+    if not fn.exists():
+        lat0, lat1, lon0, lon1 = box
+        sub = f"[last-{SAT_DAYS - 1}:1:last][({lat1:.3f}):1:({lat0:.3f})][({lon0:.3f}):1:({lon1:.3f})]"
+        _get(f"{CRW_ERDDAP}.nc?CRW_SST{sub},CRW_SSTANOMALY{sub}", fn)
+    with netCDF4.Dataset(fn) as ds:
+        t, lat, lon = _f(ds["time"]), _f(ds["latitude"]), _f(ds["longitude"])
+        sst, anom = _f(ds["CRW_SST"]), _f(ds["CRW_SSTANOMALY"])
+    if lat[0] > lat[-1]:                    # north-to-south axis: flip to south-to-north
+        lat, sst, anom = lat[::-1], sst[:, ::-1], anom[:, ::-1]
+    sst[(sst < -5) | (sst > 45)] = np.nan   # fill values (land, ice) not caught as masked
+    anom[np.abs(anom) > 30] = np.nan
+    return t, lat, lon, sst, anom
+
+
+def crw_sst_layer(g, box, out, workdir):
+    t, lat, lon, sst, _ = _crw_read(g, box, workdir)
+    b = sat_block(g, "sst", t, lat, lon, sst, None, None, out)
+    b.update(source=CRW_NAME, url=CRW_URL)
+    return b
+
+
+def ssta_layer(g, box, out, workdir):
+    """SST anomaly (°C) from Coral Reef Watch, on a symmetric colour scale centred on 0."""
+    t, lat, lon, _, anom = _crw_read(g, box, workdir)
+    v = anom[np.isfinite(anom)]
+    if not v.size:
+        raise ValueError("no SST anomaly values in the box")
+    m = max(1.0, float(np.ceil(np.percentile(np.abs(v), 98) * 2) / 2))   # nearest 0.5 °C, at least 1
+    b = sat_block(g, "ssta", t, lat, lon, anom, None, None, out, rng=[-m, m], cmap="balance")
+    b.update(source=CRW_ANOM_NAME, url=CRW_URL)
+    return b
 
 
 def ostia_layer(g, box, out, workdir):
