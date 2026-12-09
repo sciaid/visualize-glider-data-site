@@ -492,7 +492,8 @@ def main(argv=None):
             for d, r in sorted(g.get("surface", {}).items()):
                 print(f"    glider {d}: {r.get('nProfiles')} profiles ({r.get('nNight')} night), "
                       f"T 0-{r.get('Tdepth', 5):g} m {r.get('T')}, chl 0-10 m night {r.get('chl')}")
-            for var, fn, need_cm in (("sst", sat.sst_layer, False), ("chl", sat.chl_layer, True)):
+            for var, fn, need_cm in (("sst", sat.sst_layer, False), ("ssta", sat.ssta_layer, False),
+                                     ("chl", sat.chl_layer, True)):
                 if need_cm and not have_cm:
                     continue
                 try:
@@ -503,11 +504,11 @@ def main(argv=None):
                           + (f", at glider {last['date']}: {last['atGlider']['v']}" + (
                               f" (observed)" if last['atGlider'].get('observed') else
                               " (interpolated)" if last['atGlider'].get('observed') is False else "")
-                             + f", glider {g['surface'].get(last['date'], {}).get('T' if var == 'sst' else 'chl')}"
+                             + (f", glider {g['surface'].get(last['date'], {}).get('T' if var == 'sst' else 'chl')}" if var != 'ssta' else '')
                              if last else "") + (f"; {b['note']}" if b.get("note") else ""))
                 except Exception as exc:
                     traceback.print_exc()
-                    result["notes"].append(f"{g['name']}: satellite {'SST' if var == 'sst' else 'chlorophyll'} failed ({type(exc).__name__}).")
+                    result["notes"].append(f"{g['name']}: satellite {dict(sst='SST', ssta='SST anomaly').get(var, 'chlorophyll')} failed ({type(exc).__name__}).")
             if g["lat"] < sat.ICE_LAT:
                 try:
                     g.setdefault("sat", {})["ice"] = b = isolated(sat.ice_layer, g, box(g), out, tmp)

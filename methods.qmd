@@ -255,11 +255,22 @@ ERDDAP. It is a gap-free analysis of *foundation* temperature (below any daytime
 warming): under cloud it is filled from microwave sensors (about 25 km, and not usable near
 coasts or the ice edge), other days and in-situ data, so near the Antarctic Peninsula in cloudy
 weather it is largely interpolated. The pop-up shows MUR's own estimated error with the value.
-If the CoastWatch server refuses the request, the map uses OSTIA (UK Met Office, 0.05°,
-daily, gap-free foundation SST) from Copernicus Marine instead, and the Sources line says so.
+If MUR is not available, the map uses NOAA Coral Reef Watch CoralTemp v3.1 (0.05°, daily,
+gap-free, night-only SST; see below) from the same server; if that fails too (the CoastWatch
+server sometimes refuses the build machines), OSTIA (UK Met Office, 0.05°, daily, gap-free
+foundation SST) from Copernicus Marine. The legend and the Sources line name the one used.
 The glider value is the mean of the 0–5 m bin over that UTC day's profiles, or of 0–10 m on days
 with no data above 5 m (decimated real-time data often start around 6–10 m); the pop-up shows
 which.
+
+**SST anomaly** is NOAA Coral Reef Watch's CoralTemp v3.1 SST anomaly (Skirving et al. 2020,
+<https://doi.org/10.3390/rs12233856>; dataset `NOAA_DHW` on the NOAA CoastWatch ERDDAP): the
+day's night-only SST (NOAA Geo-Polar Blended Night-only analysis, 0.05°, gap-free) minus the
+1985–2012 CoralTemp mean for that place and time of year. Blue is cooler and red warmer than usual; the
+colour scale is centred on 0 and symmetric, set from each glider's box. Night-only SST leaves out
+daytime surface warming. Ice pixels have no value. The coral-bleaching products in the same
+dataset (HotSpot, Degree Heating Weeks, alert areas) are not used: their thresholds are for
+corals.
 
 **WCOFS model SST** (US West Coast only) is the daily mean of the top level (0 m) of NOAA's
 West Coast Operational Forecast System, from the same run as the WCOFS currents: today and the
