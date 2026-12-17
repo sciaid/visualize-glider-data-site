@@ -485,10 +485,15 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   // current between site builds). Older real-time deployments are recovered gliders whose
   // delayed-mode data are not published yet.
   const OUT_NOW_DAYS = 14;
+  const TRACK_GAP_H = 24;
   const outNow = d => d.mode === 'realtime' && (Date.now() / 1000 - d.end) < OUT_NOW_DAYS * 86400;
   deps.forEach(d => {
     const pts = d.lat.map((la, i) => [la, d.lon[i]]);
-    d.line = L.polyline(pts, { color: d.color, weight: 2, opacity: 0.9, renderer });
+    // no positions for over TRACK_GAP_H hours (e.g. a shore-server outage) = a gap in the line
+    const segs = []; let cur = [];
+    pts.forEach((p, i) => { if (i && d.t && d.t[i] - d.t[i - 1] > TRACK_GAP_H * 3600 && cur.length) { segs.push(cur); cur = []; } cur.push(p); });
+    if (cur.length) segs.push(cur);
+    d.line = L.polyline(segs, { color: d.color, weight: 2, opacity: 0.9, renderer });
     d.startMk = L.circleMarker(pts[0], { radius: 4, color: '#fff', weight: 2, fillColor: d.color, fillOpacity: 1, renderer });
     d.line.bindTooltip(d.name, { sticky: true });
     d.startMk.bindTooltip(d.name + ' (start)');

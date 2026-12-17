@@ -62,7 +62,7 @@ SAMPLE_PLOT_VARS = ["temperature", "salinity", "chlorophyll", "oxygen_concentrat
 DAC_VARS = ["u", "v", "time_uv", "lat_uv", "lon_uv"]
 # Grid file layout version, per data mode (only real-time grids hold samples and dac_* variables,
 # so a change to those does not force every delayed grid to download again).
-FORMAT = {"realtime": 4, "delayed": 3}
+FORMAT = {"realtime": 5, "delayed": 3}   # realtime 5: profiles split where a profile_id repeats
 MISSING_GRACE_DAYS = 3     # keep a deployment this long after it disappears from the ERDDAP listing
 BATHY_KEYS = ("gebco", "etopo", "bathy")
 ID_RE = re.compile(r"^(?P<base>.+?-\d{8})T\d{4}(?P<delayed>-delayed)?$")
@@ -160,13 +160,46 @@ def _f(var):
     return np.ma.filled(a.astype("f8"), np.nan) if np.ma.isMaskedArray(a) else np.asarray(a, "f8")
 
 
+PROFILE_SPLIT_S = 6 * 3600      # same profile_id this far apart in time = a different profile
+
+
+def profile_groups(pid, t, split_s=PROFILE_SPLIT_S):
+    """Group samples into profiles: (index of each sample's profile, profile_id of each profile),
+    profiles in time order.
+
+    A glider's profile_id is not always unique within a deployment: when the shore server that
+    talks to the glider is restarted, the numbering can start again at 1 (amlr06-20261121,
+    December 2026). Grouping by profile_id alone then merges two profiles days apart, averaging
+    their positions and data. So a profile is a run of the same profile_id whose sample times are
+    within split_s of each other."""
+    n = pid.size
+    if not n:
+        return np.zeros(0, "i8"), np.zeros(0)
+    tt = np.where(np.isfinite(t), t, -np.inf)
+    o = np.lexsort((tt, pid))
+    new = np.ones(n, bool)
+    new[1:] = (pid[o][1:] != pid[o][:-1]) | (np.diff(tt[o]) > split_s)
+    g_sorted = np.cumsum(new) - 1
+    grp = np.empty(n, "i8"); grp[o] = g_sorted
+    ng = int(g_sorted[-1]) + 1
+    first = o[new]                                                # one sample per group
+    # order the profiles by time (mean sample time; profiles with no time go last)
+    f = np.isfinite(t)
+    cnt = np.bincount(grp[f], minlength=ng)
+    mean = np.where(cnt > 0, np.bincount(grp[f], weights=t[f], minlength=ng) / np.maximum(cnt, 1), np.inf)
+    rank = np.empty(ng, "i8"); rank[np.argsort(mean, kind="stable")] = np.arange(ng)
+    inv = rank[grp]
+    profiles = np.empty(ng); profiles[rank] = pid[first]
+    return inv, profiles
+
+
 def grid_dac(path, variables, dz=DZ, max_depth=MAX_DEPTH):
     """Bin each profile's samples into [z, z+dz) depth bins (bin means): depth x profile arrays."""
     ds = netCDF4.Dataset(path)
     pid, depth = _f(ds["profile_id"]), _f(ds["depth"])
     good = np.isfinite(pid) & np.isfinite(depth) & (depth >= 0) & (depth < max_depth)
     pid, depth = pid[good], depth[good]
-    profiles, inv = np.unique(pid, return_inverse=True)
+    inv, profiles = profile_groups(pid, _f(ds["time"])[good])
     edges = np.arange(0, max_depth + dz, dz)
     centers = edges[:-1] + dz / 2
     k = np.clip(np.searchsorted(edges, depth, side="right") - 1, 0, centers.size - 1)
