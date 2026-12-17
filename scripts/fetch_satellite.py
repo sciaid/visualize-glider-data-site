@@ -252,10 +252,18 @@ def _crw_read(g, box, workdir):
     """CoralTemp SST and SST anomaly for the last SAT_DAYS days, downloaded once per glider (the
     SST fallback and the anomaly layer share the file)."""
     fn = Path(workdir) / f"{g['name']}_crw.nc"
+    down = Path(workdir) / "crw_unreachable"     # one failure skips it for the other gliders this run
     if not fn.exists():
+        if down.exists():
+            raise ConnectionError("Coral Reef Watch server not reachable earlier in this run")
         lat0, lat1, lon0, lon1 = box
         sub = f"[last-{SAT_DAYS - 1}:1:last][({lat1:.3f}):1:({lat0:.3f})][({lon0:.3f}):1:({lon1:.3f})]"
-        _get(f"{CRW_ERDDAP}.nc?CRW_SST{sub},CRW_SSTANOMALY{sub}", fn)
+        try:
+            _get(f"{CRW_ERDDAP}.nc?CRW_SST{sub},CRW_SSTANOMALY{sub}", fn, tries=2)
+        except (OSError, urllib.error.URLError) as exc:
+            if not isinstance(exc, urllib.error.HTTPError) or exc.code >= 500:
+                down.write_text(str(exc))
+            raise
     with netCDF4.Dataset(fn) as ds:
         t, lat, lon = _f(ds["time"]), _f(ds["latitude"]), _f(ds["longitude"])
         sst, anom = _f(ds["CRW_SST"]), _f(ds["CRW_SSTANOMALY"])
