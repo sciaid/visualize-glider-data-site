@@ -287,11 +287,17 @@ HTML = r"""<!DOCTYPE html>
   const list = document.getElementById('gliders');
   if (G.length) list.textContent = '';
   const bounds = L.latLngBounds([]);
+  const TRACK_GAP_H = 24;
   G.forEach(g => {
     const tr = g.track, recent = Date.now() / 1000 - 7 * 86400;
-    const all = tr.lat.map((la, i) => [la, tr.lon[i]]);
-    L.polyline(all, { color: '#7a7873', weight: 1.5, opacity: 0.7 }).addTo(tracks);
-    L.polyline(all.filter((_, i) => tr.t[i] >= recent), { color: '#0b0b0b', weight: 2.5 }).addTo(tracks);
+    // a gap in the data (no positions for over TRACK_GAP_H hours) is left as a gap in the line
+    const pieces = keep => { const out = []; let cur = [], last = null;
+      tr.t.forEach((t, i) => { if (!keep(t)) return;
+        if (last != null && t - last > TRACK_GAP_H * 3600 && cur.length) { out.push(cur); cur = []; }
+        cur.push([tr.lat[i], tr.lon[i]]); last = t; });
+      if (cur.length) out.push(cur); return out; };
+    L.polyline(pieces(() => true), { color: '#7a7873', weight: 1.5, opacity: 0.7 }).addTo(tracks);
+    L.polyline(pieces(t => t >= recent), { color: '#0b0b0b', weight: 2.5 }).addTo(tracks);
     const mk = L.circleMarker([g.lat, g.lon], { radius: 7, color: '#fff', weight: 2, fillColor: '#eb6834', fillOpacity: 1 }).addTo(map);
     mk.bindTooltip(g.name, { permanent: true, direction: 'right', offset: [8, 0] });
     mk.on('click', () => mk.bindPopup(popup(g)).openPopup());
@@ -362,7 +368,7 @@ HTML = r"""<!DOCTYPE html>
       `<div class="ticks"><span>0</span><span>${(MAXS / 2).toFixed(1)}</span><span>${MAXS}+ m/s</span></div>` +
       `<div><span style="color:${HFR_COLOR};font-weight:700">→</span> HF radar (observed)</div>` +
       `<div><span style="color:${DAC_COLOR};font-weight:700">→</span> glider-measured, depth-averaged</div>` +
-      `<div><span style="display:inline-block;width:16px;height:3px;background:#0b0b0b;vertical-align:middle"></span> last 7 days of track</div>`;
+      `<div><span style="display:inline-block;width:16px;height:3px;background:#0b0b0b;vertical-align:middle"></span> last 7 days of track (breaks where no data for over a day)</div>`;
     return d;
   };
   legend.addTo(map);

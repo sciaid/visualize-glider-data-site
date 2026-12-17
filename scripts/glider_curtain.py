@@ -1076,6 +1076,7 @@ __PLOTLY__
   };
   // A "gap" is a pause between profiles longer than max(3 h, 4 x the median spacing); overlay
   // lines are broken there instead of being drawn straight across missing data.
+  const TRACK_GAP_H = 24;   // surface track: break the line where there are no positions for this long
   const GAP = (() => { const d = []; for (let i = 1; i < NP; i++) d.push(D.time[i] - D.time[i - 1]); d.sort((a, b) => a - b);
                        return Math.max(3 * 3600, 4 * (d.length ? d[d.length >> 1] : 0)); })();
   const breakGaps = (ts, ...series) => {      // insert nulls where consecutive times are > GAP apart
@@ -1352,9 +1353,17 @@ __PLOTLY__
     const traces = [main3d];
     if (st.track) {
       const all = []; for (let i = 0; i < NP; i += Math.max(1, Math.floor(NP / 4000))) all.push(i);
-      traces.push({ type: 'scatter3d', mode: 'lines', x: all.map(i => X[i]), y: all.map(i => Y[i]), z: all.map(() => 0),
+      // no positions for over TRACK_GAP_H hours (e.g. a shore-server outage) = a gap in the line
+      const gapped = idx => { const x = [], y = [], z = [];
+        // thinned index lists: never break just because the thinning step itself is long
+        const d = []; for (let k = 1; k < idx.length; k++) d.push(D.time[idx[k]] - D.time[idx[k - 1]]); d.sort((a, b) => a - b);
+        const lim = Math.max(TRACK_GAP_H * 3600, 3 * (d.length ? d[d.length >> 1] : 0));
+        idx.forEach((i, k) => { if (k && D.time[i] - D.time[idx[k - 1]] > lim) { x.push(null); y.push(null); z.push(null); }
+                                x.push(X[i]); y.push(Y[i]); z.push(0); });
+        return { x, y, z }; };
+      traces.push({ type: 'scatter3d', mode: 'lines', ...gapped(all), connectgaps: false,
                     line: { color: '#b9b7b1', width: 2 }, hoverinfo: 'skip', showlegend: false });
-      traces.push({ type: 'scatter3d', mode: 'lines', x: cols.map(i => X[i]), y: cols.map(i => Y[i]), z: cols.map(() => 0),
+      traces.push({ type: 'scatter3d', mode: 'lines', ...gapped(cols), connectgaps: false,
                     line: { color: '#52514e', width: 3 }, hoverinfo: 'skip', showlegend: false });
       traces.push({ type: 'scatter3d', mode: 'markers', x: [X[cols[0]]], y: [Y[cols[0]]], z: [0],
                     marker: { size: 4, color: '#0b0b0b' }, hovertext: ['start'], hoverinfo: 'text', showlegend: false });
