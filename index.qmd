@@ -8,8 +8,13 @@ toc: false
 
 Glider deployments by the NOAA Southwest Fisheries Science Center (SWFSC) Ecosystem
 Science Division (ESD) Glider Team. Deployments around the South Shetland Islands and the
-Antarctic Peninsula are from NOAA's Antarctic Marine Living Resources (AMLR) program;
-others are off California.
+Antarctic Peninsula are from NOAA's
+[Antarctic Marine Living Resources (AMLR) program](https://www.fisheries.noaa.gov/permit/antarctic-marine-living-resource-program).
+Deployments off California support the
+[Trinidad Head Line](https://www.fisheries.noaa.gov/west-coast/science-data/ocean-and-ecosystem-observations-trinidad-head-line)
+off Northern California and the
+[California Cooperative Oceanic Fisheries Investigations (CalCOFI)](https://calcofi.org/)
+off Southern California.
 Pick a region above the map (it opens on the region with the most recent data), then
 filter by project, start year or deployment name; click a track and choose
 **Open 3D curtain** to explore temperature, salinity, chlorophyll and oxygen along that
