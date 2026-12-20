@@ -1276,7 +1276,7 @@ __PLOTLY__
     const C = D.camera;
     if (C && (C.imgTime.length || C.diskTime.length)) {
       const s = C.stats || {}, gb = C.freeUnits === 'GB', STALL_H = 12;
-      const fmtFree = v => gb ? (v >= 100 ? v.toFixed(0) : v.toFixed(2)) + ' GB' : `${v} ${C.freeUnits}`;
+      const fmtFree = v => gb ? (v >= 1000 ? (v / 1000).toFixed(2) + ' TB' : v >= 100 ? v.toFixed(0) + ' GB' : v.toFixed(2) + ' GB') : `${v} ${C.freeUnits}`;
       const lines = [];
       if (C.images.length) {
         let st = '';
@@ -1286,7 +1286,7 @@ __PLOTLY__
         else st = ` · <span class="muted">less than ${STALL_H} h of reports so far</span>`;
         lines.push(`<b>Images</b> ${C.images[C.images.length - 1].toLocaleString()} on disk` +
           (s.imagesTaken != null ? ` (${s.imagesTaken.toLocaleString()} since the first report${s.resets ? `, count reset ${s.resets}×` : ''})` : '') + st);
-        if (s.imgPerDay != null) lines.push(`<span class="muted">about ${s.imgPerDay.toLocaleString()} images/day (last ${s.imgWindowH} h)` +
+        if (s.imgPerDay != null) lines.push(`<span class="muted">about ${Math.round(s.imgPerDay).toLocaleString()} images/day (last ${s.imgWindowH} h)` +
           (s.mbPerImage ? ` · about ${s.mbPerImage} MB per image` : '') + '</span>');
       }
       if (C.free.length) {
@@ -1295,7 +1295,7 @@ __PLOTLY__
         lines.push(`<b>Free space</b> ${fmtFree(f)}${pct}`);
         if (s.daysLeft != null) {
           const warn = s.daysLeft < 7 ? 'color:#c0262d;font-weight:600' : s.daysLeft < 21 ? 'color:#b4501a;font-weight:600' : '';
-          lines.push(`<span${warn ? ` style="${warn}"` : ' class="muted"'}>using about ${fmtFree(-s.freePerDay)}/day · out of space around ${fmtD(s.fullTime)}` +
+          lines.push(`<span${warn ? ` style="${warn}"` : ' class="muted"'}>using about ${fmtFree(-s.freePerDay).replace(/(\.\d)\d( GB)/, '$1$2')}/day · out of space around ${fmtD(s.fullTime)}` +
             ` (${Math.round(s.daysLeft)} days after the last report)</span>`);
         } else if (s.freePerDay != null) lines.push('<span class="muted">free space is not going down over the last few days</span>');
       }
