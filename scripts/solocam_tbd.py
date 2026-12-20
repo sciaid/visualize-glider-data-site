@@ -13,14 +13,15 @@ Free disk space is taken as MB (FREE_UNITS below): the glider labels it "gbytes"
 only make sense as MB.
 
     python scripts/solocam_tbd.py SCI_FOLDER DEPLOYMENT [--cache-dir DIR] [--out-dir camera]
-    python scripts/solocam_tbd.py --all          # every deployment listed in camera.json
+    python scripts/solocam_tbd.py --all          # every deployment folder in the active-gliders folder
 
     python scripts/solocam_tbd.py "C:\\gliders\\amlr08-20261119\\from-glider" amlr08-20261119
 
-camera.json (repository root) maps deployment names to their science-file folders, for --all:
-    {"amlr08-20261119": "C:\\gliders\\amlr08-20261119\\from-glider", ...}
-or, with the card size (adds "% used") or other free-space units:
-    {"amlr08-20261119": {"folder": "...", "disk_gb": 2000, "free_units": "mbytes"}}
+--all: every deployment folder under the active-gliders folder set in gliders.json (see
+active_gliders.py): one folder per deployment, named as on the site, holding everything the glider
+sends. Optional settings per deployment go in gliders.json under "camera":
+    {"camera": {"chovy-20261203": {"disk_gb": 2000, "free_units": "mbytes"}}}
+"disk_gb" (card size) adds "% used". A deployment with no solocam data is reported and skipped.
 
 The folder is searched recursively for *.tbd, *.tcd, *.ebd and *.ecd. Overlapping real-time and
 delayed copies of the same values are merged (one value per time stamp). Values before the day
@@ -55,7 +56,7 @@ DISK = "sci_solocam_free_disk_space"
 SCI_SUFFIXES = {".tbd", ".tcd", ".ebd", ".ecd"}
 # The glider's sensor list labels sci_solocam_free_disk_space "gbytes", but the values are MB: read as
 # MB they give 0.6-2.1 MB per image and 0.4-1.6 TB free (Dec 2026 amlr06, calanus, chovy); read as GB
-# they would be petabytes. Override per deployment with "free_units" in camera.json or --free-units.
+# they would be petabytes. Override per deployment with "free_units" in gliders.json or --free-units.
 FREE_UNITS = "mbytes"
 CACHE_DIR = ROOT / "cache"          # .cac/.ccc files; missing ones are downloaded from CACHE_URL
 CACHE_URL = "https://raw.githubusercontent.com/SWFSC/standard-glider-files/main/Cache/"
@@ -208,22 +209,12 @@ def build_one(folder, deployment, out_dir, cache_dir=None, disk_gb=None, free_un
     print(f"  -> {out} ({state})")
 
 
-def load_config(path):
-    cfg = json.loads(Path(path).read_text(encoding="utf-8"))
-    jobs = []
-    for name, val in cfg.items():
-        if isinstance(val, str):
-            val = {"folder": val}
-        jobs.append((name, val["folder"], val.get("cache_dir"), val.get("disk_gb"), val.get("free_units", FREE_UNITS)))
-    return jobs
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("folder", nargs="?", help="folder with the deployment's .tbd/.tcd files (searched recursively)")
     ap.add_argument("deployment", nargs="?", help="deployment name as on the site, e.g. amlr08-20261119")
-    ap.add_argument("--all", action="store_true", help="every deployment in camera.json (repository root)")
-    ap.add_argument("--config", default=str(ROOT / "camera.json"), help="default: %(default)s")
+    ap.add_argument("--all", action="store_true", help="every deployment folder in the active-gliders folder (gliders.json)")
+    ap.add_argument("--root", help="active-gliders folder (default: \"active_folder\" in gliders.json)")
     ap.add_argument("--cache-dir", help="folder for .cac/.ccc cache files (default: <repo>/cache; missing ones "
                                         "are downloaded from SWFSC/standard-glider-files)")
     ap.add_argument("--free-units", default=FREE_UNITS, help="units of free disk space (default: %(default)s)")
@@ -232,7 +223,13 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     if a.all:
-        jobs = load_config(a.config)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import active_gliders
+        cfg = active_gliders.load_config()
+        jobs = []
+        for name, folder in active_gliders.deployments(a.root, cfg):
+            o = cfg.get("camera", {}).get(name, {})
+            jobs.append((name, str(folder), o.get("cache_dir"), o.get("disk_gb"), o.get("free_units", FREE_UNITS)))
     elif a.folder and a.deployment:
         jobs = [(a.deployment, a.folder, a.cache_dir, a.disk_gb, a.free_units)]
     else:
@@ -242,6 +239,10 @@ def main(argv=None):
             build_one(folder, name, a.out_dir, cache, gb, fu)
         except Skip as e:
             print(f"{name}: skipped - {e}")
+        except SystemExit as e:              # one bad deployment does not stop the others
+            if not a.all:
+                raise
+            print(f"{name}: FAILED - {e}")
 
 
 if __name__ == "__main__":
