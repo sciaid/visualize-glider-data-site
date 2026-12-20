@@ -115,8 +115,8 @@ memory check.
 
 `scripts/solocam_tbd.py` reads `sci_solocam_image_files` (image files on the camera) and
 `sci_solocam_free_disk_space` from the glider's science files (`.tbd`/`.tcd`, and `.ebd`/`.ecd`
-when recovered). Free space is converted to GB when the file header gives byte units (bytes,
-kbytes, Mbytes, Gbytes; 1 GB = 10⁹ bytes). The Camera panel shows:
+when recovered). Free space is read as MB (the glider's sensor list labels it `gbytes`, but only MB gives sensible
+image sizes and card sizes) and shown in GB (1 GB = 1000 MB). The Camera panel shows:
 
 - **Images**: the latest count, and the images taken since the first report. A drop in the count
   is read as a reset (camera restart or new folder), and the count after it as new images.

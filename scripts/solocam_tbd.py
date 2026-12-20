@@ -5,8 +5,12 @@ science-computer files: sci_solocam_image_files and sci_solocam_free_disk_space.
 
 These two sensors are in the .tbd/.tcd files the glider sends home but are not in the
 deployment YAML that esdglider uses, so they never reach the NetCDF files (or ERDDAP). This script
-reads them with dbdreader, which handles both plain (.tbd/.ebd) and compressed (.tcd/.ecd) files,
-and compressed (.ccc) or plain (.cac) cache files.
+reads them with dbdreader, which handles both plain (.tbd/.ebd) and compressed (.tcd/.ecd) files.
+Cache files are kept in <repo>/cache; any that are missing are downloaded from
+https://github.com/SWFSC/standard-glider-files (Cache folder).
+
+Free disk space is taken as MB (FREE_UNITS below): the glider labels it "gbytes", but the values
+only make sense as MB.
 
     python scripts/solocam_tbd.py SCI_FOLDER DEPLOYMENT [--cache-dir DIR] [--out-dir camera]
     python scripts/solocam_tbd.py --all          # every deployment listed in camera.json
@@ -15,8 +19,8 @@ and compressed (.ccc) or plain (.cac) cache files.
 
 camera.json (repository root) maps deployment names to their science-file folders, for --all:
     {"amlr08-20261119": "C:\\gliders\\amlr08-20261119\\from-glider", ...}
-or, to give a cache folder and the card size (used for "% used"):
-    {"amlr08-20261119": {"folder": "...", "cache_dir": "...", "disk_gb": 512}}
+or, with the card size (adds "% used") or other free-space units:
+    {"amlr08-20261119": {"folder": "...", "disk_gb": 2000, "free_units": "mbytes"}}
 
 The folder is searched recursively for *.tbd, *.tcd, *.ebd and *.ecd. Overlapping real-time and
 delayed copies of the same values are merged (one value per time stamp). Values before the day
@@ -49,6 +53,12 @@ ROOT = Path(__file__).resolve().parent.parent
 IMG = "sci_solocam_image_files"
 DISK = "sci_solocam_free_disk_space"
 SCI_SUFFIXES = {".tbd", ".tcd", ".ebd", ".ecd"}
+# The glider's sensor list labels sci_solocam_free_disk_space "gbytes", but the values are MB: read as
+# MB they give 0.6-2.1 MB per image and 0.4-1.6 TB free (Dec 2026 amlr06, calanus, chovy); read as GB
+# they would be petabytes. Override per deployment with "free_units" in camera.json or --free-units.
+FREE_UNITS = "mbytes"
+CACHE_DIR = ROOT / "cache"          # .cac/.ccc files; missing ones are downloaded from CACHE_URL
+CACHE_URL = "https://raw.githubusercontent.com/SWFSC/standard-glider-files/main/Cache/"
 
 
 class Skip(Exception):
@@ -59,19 +69,41 @@ def sci_files(folder):
     return sorted(p for p in Path(folder).rglob("*") if p.is_file() and p.suffix.lower() in SCI_SUFFIXES)
 
 
-def find_cache(folder, files, given=None):
-    """Cache folder: the one given, else the first of <folder>/cache, <folder>/../cache, a folder
-    holding .cac/.ccc files under <folder>, or <folder> itself."""
-    if given:
-        return Path(given)
-    folder = Path(folder)
-    for c in (folder / "cache", folder.parent / "cache"):
-        if c.is_dir():
-            return c
-    for p in folder.rglob("*"):
-        if p.suffix.lower() in (".cac", ".ccc"):
-            return p.parent
-    return folder
+def ensure_cache(files, cache_dir):
+    """Every cache file these glider files need, in cache_dir: missing ones are downloaded from
+    SWFSC/standard-glider-files (the sensor lists put on every glider before deployment)."""
+    import urllib.request
+    import dbdreader
+    cache_dir = Path(cache_dir); cache_dir.mkdir(parents=True, exist_ok=True)
+    missing = {}
+    for f in files:
+        try:
+            dbdreader.DBD(str(f), cacheDir=str(cache_dir)).close()
+        except dbdreader.DbdError as e:
+            ids = getattr(getattr(e, "data", None), "missing_cache_files", None)
+            if not ids:
+                print(f"  note: {Path(f).name} could not be read ({e}); skipped")
+                continue
+            for cid in ids:
+                missing.setdefault(cid, []).append(f)
+    for cid in missing:
+        for ext in (".cac", ".ccc"):
+            try:
+                data = urllib.request.urlopen(CACHE_URL + cid + ext, timeout=60).read()
+                (cache_dir / (cid + ext)).write_bytes(data)
+                print(f"  cache {cid}{ext} downloaded from standard-glider-files")
+                break
+            except Exception:
+                continue
+        else:
+            print(f"  !! cache {cid} not found in standard-glider-files; {len(missing[cid])} files skipped")
+    ok = []
+    for f in files:
+        try:
+            dbdreader.DBD(str(f), cacheDir=str(cache_dir)).close(); ok.append(f)
+        except dbdreader.DbdError:
+            pass
+    return ok
 
 
 def read_solocam(files, cache_dir):
@@ -80,7 +112,7 @@ def read_solocam(files, cache_dir):
         import dbdreader
     except ImportError:
         sys.exit("dbdreader is required:  pip install dbdreader")
-    out, units = {}, {}
+    out = {}
     try:
         dbd = dbdreader.MultiDBD(filenames=[str(f) for f in files], cacheDir=str(cache_dir))
     except dbdreader.DbdError as e:
@@ -116,7 +148,7 @@ def merge(t, v, start=None):
     return t[keep], v[keep]
 
 
-def write_camera(path, deployment, series, units, nfiles, disk_gb=None):
+def write_camera(path, deployment, series, units, nfiles, disk_gb=None, file_units=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     ds = netCDF4.Dataset(tmp, "w")
@@ -134,6 +166,8 @@ def write_camera(path, deployment, series, units, nfiles, disk_gb=None):
         x.units = "seconds since 1970-01-01T00:00:00Z"
         x = ds.createVariable(var, "f8", (dim,), zlib=True); x[:] = v
         x.units = units.get(name, ""); x.long_name = long; x.source_sensor = name
+        if file_units and name in file_units and file_units[name] != units.get(name):
+            x.units_in_glider_file = file_units[name]
     ds.close()
     tmp.replace(path)
 
@@ -146,19 +180,25 @@ def deployment_start(name):
         return None
 
 
-def build_one(folder, deployment, out_dir, cache_dir=None, disk_gb=None):
+def build_one(folder, deployment, out_dir, cache_dir=None, disk_gb=None, free_units=FREE_UNITS):
     files = sci_files(folder)
     if not files:
         raise Skip(f"no .tbd/.tcd/.ebd/.ecd files in {folder}")
-    cache = find_cache(folder, files, cache_dir)
-    raw, units = read_solocam(files, cache)
+    cache = Path(cache_dir or CACHE_DIR)
+    files = ensure_cache(files, cache)
+    if not files:
+        raise Skip("no readable science files (cache files missing)")
+    raw, file_units = read_solocam(files, cache)
+    units = dict(file_units)
+    if free_units and DISK in units:
+        units[DISK] = free_units
     start = deployment_start(deployment)
     series = {k: merge(t, v, start) for k, (t, v) in raw.items()}
     if not any(t.size for t, _ in series.values()):
         raise Skip("the solocam sensors hold no values since the deployment started")
     out = Path(out_dir) / f"{deployment}_camera.nc"
     before = out.read_bytes() if out.exists() else None
-    write_camera(out, deployment, series, units, len(files), disk_gb)
+    write_camera(out, deployment, series, units, len(files), disk_gb, file_units)
     state = "unchanged" if before == out.read_bytes() else ("new" if before is None else "updated")
     print(f"{deployment}: {len(files)} science files (cache {cache})")
     for name, (t, v) in series.items():
@@ -174,7 +214,7 @@ def load_config(path):
     for name, val in cfg.items():
         if isinstance(val, str):
             val = {"folder": val}
-        jobs.append((name, val["folder"], val.get("cache_dir"), val.get("disk_gb")))
+        jobs.append((name, val["folder"], val.get("cache_dir"), val.get("disk_gb"), val.get("free_units", FREE_UNITS)))
     return jobs
 
 
@@ -184,7 +224,9 @@ def main(argv=None):
     ap.add_argument("deployment", nargs="?", help="deployment name as on the site, e.g. amlr08-20261119")
     ap.add_argument("--all", action="store_true", help="every deployment in camera.json (repository root)")
     ap.add_argument("--config", default=str(ROOT / "camera.json"), help="default: %(default)s")
-    ap.add_argument("--cache-dir", help="folder with the .cac/.ccc cache files (default: found automatically)")
+    ap.add_argument("--cache-dir", help="folder for .cac/.ccc cache files (default: <repo>/cache; missing ones "
+                                        "are downloaded from SWFSC/standard-glider-files)")
+    ap.add_argument("--free-units", default=FREE_UNITS, help="units of free disk space (default: %(default)s)")
     ap.add_argument("--disk-gb", type=float, help="camera storage capacity in GB, for %% used")
     ap.add_argument("--out-dir", default=str(ROOT / "camera"), help="default: <repo>/camera")
     a = ap.parse_args(argv)
@@ -192,12 +234,12 @@ def main(argv=None):
     if a.all:
         jobs = load_config(a.config)
     elif a.folder and a.deployment:
-        jobs = [(a.deployment, a.folder, a.cache_dir, a.disk_gb)]
+        jobs = [(a.deployment, a.folder, a.cache_dir, a.disk_gb, a.free_units)]
     else:
         ap.error("give SCI_FOLDER DEPLOYMENT, or --all")
-    for name, folder, cache, gb in jobs:
+    for name, folder, cache, gb, fu in jobs:
         try:
-            build_one(folder, name, a.out_dir, cache, gb)
+            build_one(folder, name, a.out_dir, cache, gb, fu)
         except Skip as e:
             print(f"{name}: skipped - {e}")
 

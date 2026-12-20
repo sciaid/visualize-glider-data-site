@@ -157,10 +157,14 @@ git push
 ```
 
 - `camera.json` maps each deployment to the folder with its science files (searched recursively for
-  `.tbd`, `.tcd`, `.ebd`, `.ecd`), e.g. `{"amlr08-20261119": "C:\\gliders\\amlr08\\from-glider"}`.
-  Use `{"folder": ..., "cache_dir": ..., "disk_gb": 512}` to name the cache folder (default: a
-  `cache` folder next to or above the files, or wherever `.cac`/`.ccc` files are) or give the card
-  size (adds "% used"). One deployment at a time: `python scripts/solocam_tbd.py "<folder>" amlr08-20261119`.
+  `.tbd`, `.tcd`, `.ebd`, `.ecd`); the active gliders are in `C:\\Claude_work\\PROJECTS\\Active gliders`.
+  Use `{"folder": ..., "disk_gb": 2000}` to give the card size (adds "% used"). One deployment at a
+  time: `python scripts/solocam_tbd.py "<folder>" chovy-20261203`.
+- Cache files (`.cac`) are kept in `cache/`; any a glider needs that are not there are downloaded from
+  [SWFSC/standard-glider-files](https://github.com/SWFSC/standard-glider-files) (internet needed).
+- Free disk space is read as **MB**: the glider's sensor list labels it `gbytes`, but only MB gives
+  sensible numbers (0.5–2.1 MB per image, 0.4–1.6 TB free). Set `"free_units"` in `camera.json` if a
+  camera reports differently.
 - Each run rebuilds `camera/<deployment>_camera.nc` from every file in the folder; values from
   before the day before the deployment date are dropped.
 
