@@ -74,7 +74,10 @@ def ensure_cache(files, cache_dir):
     """Every cache file these glider files need, in cache_dir: missing ones are downloaded from
     SWFSC/standard-glider-files (the sensor lists put on every glider before deployment)."""
     import urllib.request
-    import dbdreader
+    try:
+        import dbdreader
+    except ImportError:
+        sys.exit("dbdreader is required:  pip install dbdreader")
     cache_dir = Path(cache_dir); cache_dir.mkdir(parents=True, exist_ok=True)
     missing = {}
     for f in files:
