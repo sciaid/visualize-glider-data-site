@@ -4,6 +4,7 @@ __pycache__/
 *.nc
 !bathymetry/*.nc
 !echo/*.nc
+!camera/*.nc
 *.pdf
 /.erddap-cache/
 

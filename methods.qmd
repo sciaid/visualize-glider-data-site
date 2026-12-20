@@ -111,6 +111,23 @@ block (open markers: no clock reading, dated by the newest echo profile in the s
 also works for instruments that send no processed echo profiles; the panel then shows only the
 memory check.
 
+## Camera (SoloCam)
+
+`scripts/solocam_tbd.py` reads `sci_solocam_image_files` (image files on the camera) and
+`sci_solocam_free_disk_space` from the glider's science files (`.tbd`/`.tcd`, and `.ebd`/`.ecd`
+when recovered). Free space is converted to GB when the file header gives byte units (bytes,
+kbytes, Mbytes, Gbytes; 1 GB = 10⁹ bytes). The Camera panel shows:
+
+- **Images**: the latest count, and the images taken since the first report. A drop in the count
+  is read as a reset (camera restart or new folder), and the count after it as new images.
+  ✓ when the count has gone up over the last 12 h of reports, ⚠ when it has not.
+- **Rates**: from the reports of the last 72 h (the whole record when there is less than that):
+  images per day = images added / time span; free space used per day = least-squares slope of
+  free space against time (dashed line on the plot). MB per image = the two rates divided.
+- **Out of space**: free space at the last report divided by the free-space rate, counted from the
+  last report. It assumes the recent sampling plan continues; a change of plan changes it within a
+  few days. It is not shown when free space is not going down.
+
 ## Derived quantities
 
 **Mixed-layer depth** — there is no single definition, and the common ones can differ by tens of

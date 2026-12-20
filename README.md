@@ -26,6 +26,7 @@ GitHub builds and publishes the site automatically every time you push to `main`
 | `viewer/data/*.json` | one data file per deployment (generated) |
 | `scripts/` | Python that generates the files above from the NetCDF files |
 | `echo/*_echo.nc`, `echo.json` | echosounder layer per deployment (from `scripts/echo_ad2.py`) |
+| `camera/*_camera.nc`, `camera.json` | camera (SoloCam) status per deployment (from `scripts/solocam_tbd.py`) |
 
 The NetCDF files and the GEBCO grid are **not** stored here; only the generated data is.
 
@@ -135,6 +136,33 @@ git push
   e.g. `amlr08-20261119` for `amlr08-20261119T2159`.
 - `python scripts/echo_plot.py echo/amlr08-20261119_echo.nc` writes echograms (70 kHz, 120 kHz,
   120 − 70 kHz) to a PNG next to the file (needs `matplotlib`).
+
+
+### Camera panel (SoloCam, real-time)
+
+The glider's science computer logs `sci_solocam_image_files` and `sci_solocam_free_disk_space`.
+They come home in the `.tbd`/`.tcd` files but are not in esdglider's NetCDF output (or on ERDDAP),
+so `scripts/solocam_tbd.py` reads them straight from those files with dbdreader (plain or
+compressed files and caches). The curtain shows a **Camera** panel: images on disk, images per day,
+free space, the rate it is being used and the date the camera is expected to run out of space,
+with a check that the image count is still going up.
+
+On the computer with the science files:
+
+```
+python scripts/solocam_tbd.py --all
+git add camera
+git commit -m "Update camera status"
+git push
+```
+
+- `camera.json` maps each deployment to the folder with its science files (searched recursively for
+  `.tbd`, `.tcd`, `.ebd`, `.ecd`), e.g. `{"amlr08-20261119": "C:\\gliders\\amlr08\\from-glider"}`.
+  Use `{"folder": ..., "cache_dir": ..., "disk_gb": 512}` to name the cache folder (default: a
+  `cache` folder next to or above the files, or wherever `.cac`/`.ccc` files are) or give the card
+  size (adds "% used"). One deployment at a time: `python scripts/solocam_tbd.py "<folder>" amlr08-20261119`.
+- Each run rebuilds `camera/<deployment>_camera.nc` from every file in the folder; values from
+  before the day before the deployment date are dropped.
 
 ### Regions
 

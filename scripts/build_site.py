@@ -175,6 +175,8 @@ def fmt_sensors(e):
         out += " · not measured: " + ", ".join(e["absent"])
     if e.get("echo"):
         out += f" · echosounder: Sv 70 and 120 kHz ({e.get('echoProfiles', 0)} descent profiles; select it in the curtain)"
+    if e.get("camera"):
+        out += " · camera: images and free disk space (Camera panel in the curtain)"
     return out
 
 
@@ -557,18 +559,21 @@ def main():
     idx_path = data_dir / "index.json"
     index = json.loads(idx_path.read_text()) if idx_path.exists() else []
 
-    # 1. Which files need (re)processing? (a new or changed echo file counts as a change)
+    # 1. Which files need (re)processing? (a new or changed echo or camera file counts as a change)
     meta = {f: file_meta(f) for f in files}
     fps = {f: fingerprint(f) for f in files}
-    echo_fps = {}
+    echo_fps, cam_fps = {}, {}
     for f in files:
         ep = glider_curtain.echo_file(meta[f]["name"])
         echo_fps[f] = fingerprint(ep) if ep else None
+        cp = glider_curtain.camera_file(meta[f]["name"])
+        cam_fps[f] = fingerprint(cp) if cp else None
     known = {e.get("file"): e for e in index if e.get("file")}
     todo = [f for f in files
             if a.force or Path(f).name not in known
             or known[Path(f).name].get("fingerprint") != fps[f]
             or known[Path(f).name].get("echoFingerprint") != echo_fps[f]
+            or known[Path(f).name].get("cameraFingerprint") != cam_fps[f]
             or known[Path(f).name].get("processing") != glider_curtain.PROCESSING_VERSION
             or not (data_dir / f"{known[Path(f).name]['name']}.json").exists()]
     print(f"{len(files)} glider files; {len(todo)} new or changed"
@@ -605,6 +610,7 @@ def main():
             f = by_file[e["file"]]
             e["fingerprint"] = fps[f]
             e["echoFingerprint"] = echo_fps[f]
+            e["cameraFingerprint"] = cam_fps[f]
             for k in ("project", "projectFull", "mode", "sourceDataset", "sourceUrl", "modified"):
                 e[k] = meta[f][k]
         la = (e["latRange"][0] + e["latRange"][1]) / 2
