@@ -47,6 +47,7 @@ except ImportError:  # pragma: no cover
 
 PLOTLY_CDN = "https://cdn.plot.ly/plotly-2.35.2.min.js"
 ECHO_DIR = Path(__file__).resolve().parent.parent / "echo"     # <deployment>_echo.nc from echo_ad2.py
+CAMERA_DIR = Path(__file__).resolve().parent.parent / "camera"  # <deployment>_camera.nc from solocam_tbd.py
 # Echosounder layer: variables shown (calibrated Sv), with their labels
 ECHO_VARS = {"sv_70khz": "Sv 70 kHz", "sv_120khz": "Sv 120 kHz"}
 
@@ -169,6 +170,9 @@ def load(path, var_names, profile_step, bathy=None, echo_dir=None):
     mem = echo_memory(name, echo_dir)
     if mem:
         data["echoMemory"] = mem
+    cam = camera_block(name)
+    if cam:
+        data["camera"] = cam
     grids = bathy if isinstance(bathy, (list, tuple)) else ([bathy] if bathy is not None else [])
     grid = pick_bathy(grids, lat[idx], lon[idx]) if grids else None
     if grid is not None:
@@ -219,6 +223,101 @@ def echo_memory(name, echo_dir=None):
         return None
     return {"time": [int(x) for x in mt[ok]], "usedGB": [round(float(x) / 1e9, 4) for x in mu[ok]],
             "totalGB": round(float(np.nanmax(mtot)) / 1e9, 2), "estimated": [int(x) for x in est[ok]], "meta": meta}
+
+
+def camera_file(name, camera_dir=None):
+    p = Path(camera_dir or CAMERA_DIR) / f"{name}_camera.nc"
+    return p if p.exists() else None
+
+
+_BYTES_PER = {"b": 1, "byte": 1, "bytes": 1, "kb": 1e3, "kbyte": 1e3, "kbytes": 1e3, "mb": 1e6, "mbyte": 1e6,
+              "mbytes": 1e6, "gb": 1e9, "gbyte": 1e9, "gbytes": 1e9, "kib": 1024, "mib": 1024 ** 2, "gib": 1024 ** 3}
+
+
+def camera_stats(img_t, img, disk_t, free_gb, window_h=72.0, stall_h=12.0):
+    """Rates and the out-of-space estimate for the Camera panel.
+
+    Rates use the reports of the last `window_h` hours (the whole record if that holds fewer than 3
+    reports or under 12 h), so a change of sampling plan shows up within a few days:
+      * free-space rate: least-squares slope of free space against time (GB/day);
+      * images per day: images added in the window / its length. A drop in the image count is taken
+        as a reset (camera restart or new folder): the count after it is all new images;
+      * days left = free space now / free-space rate, counted from the last report.
+    """
+    out = {}
+    def window(t):
+        if t.size < 2:
+            return np.arange(t.size)
+        w = np.where(t >= t[-1] - window_h * 3600)[0]
+        if w.size < 3 or (t[-1] - t[w[0]]) < 12 * 3600:
+            w = np.arange(t.size)
+        return w
+    if img.size:
+        d = np.diff(img)
+        inc = np.where(d < 0, img[1:], d)                 # drop = reset
+        out["imagesTaken"] = int(round(float(inc.sum()))) if inc.size else 0
+        out["resets"] = int((d < 0).sum())
+        w = window(img_t)
+        span = (img_t[w[-1]] - img_t[w[0]]) / 86400
+        if w.size >= 2 and span > 0:
+            out["imgPerDay"] = round(float(inc[w[0]:w[-1]].sum()) / span, 1)
+            out["imgWindowH"] = round(span * 24)
+        ref = np.where(img_t <= img_t[-1] - stall_h * 3600)[0]
+        if ref.size:
+            r = ref[-1]
+            out["imgRecent"] = int(round(float(inc[r:].sum())))
+            out["imgRecentH"] = round((img_t[-1] - img_t[r]) / 3600)
+    if free_gb.size:
+        w = window(disk_t)
+        if w.size >= 2 and disk_t[w[-1]] > disk_t[w[0]]:
+            days = (disk_t[w] - disk_t[w[0]]) / 86400
+            slope = float(np.polyfit(days, free_gb[w], 1)[0])          # GB/day (negative while filling)
+            out["freePerDay"] = round(slope, 4)
+            out["fitT"] = [int(disk_t[w[0]]), int(disk_t[w[-1]])]
+            b = float(np.mean(free_gb[w]) - slope * np.mean(days))
+            out["fitV"] = [round(b, 4), round(b + slope * days[-1], 4)]
+            if slope < 0:
+                left = float(free_gb[-1]) / -slope
+                out["daysLeft"] = round(left, 1)
+                out["fullTime"] = int(disk_t[-1] + left * 86400)
+                if out.get("imgPerDay"):
+                    out["mbPerImage"] = round(-slope * 1000 / out["imgPerDay"], 2)
+    return out
+
+
+def camera_block(name, camera_dir=None):
+    """Camera (SoloCam) status from camera/<name>_camera.nc (solocam_tbd.py): image count and free
+    disk space over time, with rates and an out-of-space estimate. Shown as the Camera panel."""
+    p = camera_file(name, camera_dir)
+    if p is None:
+        return None
+    with netCDF4.Dataset(p) as c:
+        it, im = _f(c["img_time"]), _f(c["image_files"])
+        dt_, fr = _f(c["disk_time"]), _f(c["free_disk_space"])
+        unit = str(getattr(c["free_disk_space"], "units", "")).strip()
+        cap = float(getattr(c, "disk_capacity_gb", np.nan))
+        inst = str(getattr(c, "instrument", ""))
+    k = _BYTES_PER.get(unit.lower().replace(" ", ""))
+    if k is not None:                                    # convert to GB
+        fr, unit_out = fr * k / 1e9, "GB"
+    else:
+        unit_out = unit or "(units not given)"
+    a, b = np.isfinite(it) & np.isfinite(im), np.isfinite(dt_) & np.isfinite(fr)
+    it, im, dt_, fr = it[a], im[a], dt_[b], fr[b]
+    if not (it.size or dt_.size):
+        return None
+    out = {"imgTime": [int(x) for x in it], "images": [int(round(x)) for x in im],
+           "diskTime": [int(x) for x in dt_], "free": [round(float(x), 4) for x in fr],
+           "freeUnits": unit_out, "rawUnits": unit, "instrument": inst,
+           "stats": camera_stats(it, im, dt_, fr)}
+    if unit_out != "GB":
+        out["stats"].pop("mbPerImage", None)
+    if np.isfinite(cap):
+        out["capacityGB"] = cap
+    s = out["stats"]
+    print(f"  camera: {it.size} image-count and {dt_.size} free-space reports"
+          + (f"; {s['daysLeft']} days of space left at the current rate" if "daysLeft" in s else ""))
+    return out
 
 
 def echo_block(name, echo_dir, t, lat, lon, lat0, lon0, kx, max_gap=6 * 3600):
@@ -820,6 +919,7 @@ def build_site(a, files, bathy):
                  "latRange": [min(d["lat"]), max(d["lat"])], "lonRange": [min(d["lon"]), max(d["lon"])],
                  "bathy": bool(d.get("bathy")), "processing": PROCESSING_VERSION,
                  "echo": bool(d.get("echo")), "echoProfiles": (d.get("echo") or {}).get("nProf", 0),
+                 "camera": bool(d.get("camera")),
                  "distanceKm": round(track_distance_km(d["lat"], d["lon"]), 1),
                  "days": round((d["time"][-1] - d["time"][0]) / 86400, 2)}
         index = [e for e in index if e["name"] != d["name"]] + [entry]
@@ -932,6 +1032,13 @@ __PLOTLY__
       <div id="echoMemText" style="font-size:12px"></div>
       <div id="echoMemPlot" style="height:110px"></div>
     </div>
+  </div>
+  <div id="camCtl" style="display:none">
+    <h2>Camera</h2>
+    <div id="camText" style="font-size:12px"></div>
+    <div id="camImgPlot" style="height:100px"></div>
+    <div id="camFreePlot" style="height:100px"></div>
+    <div class="muted" id="camNote" style="font-size:11px"></div>
   </div>
 
   <h2>Colour</h2>
@@ -1162,6 +1269,58 @@ __PLOTLY__
         { margin: { l: 34, r: 6, t: 4, b: 22 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', showlegend: false,
           xaxis: { type: 'date', tickfont: { size: 9 }, nticks: 4 }, yaxis: { title: { text: 'GB', font: { size: 9 } }, tickfont: { size: 9 }, nticks: 4, rangemode: 'tozero' } },
         { displayModeBar: false, responsive: true });
+    }
+  }
+  {
+    // Camera (SoloCam): images taken and free storage, from the glider's science files
+    const C = D.camera;
+    if (C && (C.imgTime.length || C.diskTime.length)) {
+      const s = C.stats || {}, gb = C.freeUnits === 'GB', STALL_H = 12;
+      const fmtFree = v => gb ? (v >= 1000 ? (v / 1000).toFixed(2) + ' TB' : v >= 100 ? v.toFixed(0) + ' GB' : v.toFixed(2) + ' GB') : `${v} ${C.freeUnits}`;
+      const lines = [];
+      if (C.images.length) {
+        let st = '';
+        if (s.imgRecentH != null) st = s.imgRecent > 0
+          ? ` · <span style="color:#1d7a3a;font-weight:600">✓ taking images</span> (+${s.imgRecent.toLocaleString()} in the last ${s.imgRecentH} h)`
+          : ` · <span style="color:#c0262d;font-weight:600">⚠ no new images</span> for ${s.imgRecentH} h: is the camera still running?`;
+        else st = ` · <span class="muted">less than ${STALL_H} h of reports so far</span>`;
+        lines.push(`<b>Images</b> ${C.images[C.images.length - 1].toLocaleString()} on disk` +
+          (s.imagesTaken != null ? ` (${s.imagesTaken.toLocaleString()} since the first report${s.resets ? `, count reset ${s.resets}×` : ''})` : '') + st);
+        if (s.imgPerDay != null) lines.push(`<span class="muted">about ${Math.round(s.imgPerDay).toLocaleString()} images/day (last ${s.imgWindowH} h)` +
+          (s.mbPerImage ? ` · about ${s.mbPerImage} MB per image` : '') + '</span>');
+      }
+      if (C.free.length) {
+        const f = C.free[C.free.length - 1];
+        const pct = C.capacityGB && gb ? ` (${(100 * (1 - f / C.capacityGB)).toFixed(1)}% of ${C.capacityGB} GB used)` : '';
+        lines.push(`<b>Free space</b> ${fmtFree(f)}${pct}`);
+        if (s.daysLeft != null) {
+          const warn = s.daysLeft < 7 ? 'color:#c0262d;font-weight:600' : s.daysLeft < 21 ? 'color:#b4501a;font-weight:600' : '';
+          lines.push(`<span${warn ? ` style="${warn}"` : ' class="muted"'}>using about ${fmtFree(-s.freePerDay).replace(/(\.\d)\d( GB)/, '$1$2')}/day · out of space around ${fmtD(s.fullTime)}` +
+            ` (${Math.round(s.daysLeft)} days after the last report)</span>`);
+        } else if (s.freePerDay != null) lines.push('<span class="muted">free space is not going down over the last few days</span>');
+      }
+      const lastT = Math.max(C.imgTime[C.imgTime.length - 1] || 0, C.diskTime[C.diskTime.length - 1] || 0);
+      lines.push(`<span class="muted">last report ${fmtT(lastT)}</span>`);
+      document.getElementById('camText').innerHTML = lines.join('<br>');
+      document.getElementById('camCtl').style.display = '';          // visible before plotting, so plots fit the panel
+      const iso = a => a.map(t => new Date(t * 1000).toISOString());
+      const lay = (title, extra) => Object.assign({ margin: { l: 40, r: 6, t: 4, b: 22 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', showlegend: false,
+        xaxis: { type: 'date', tickfont: { size: 9 }, nticks: 4 }, yaxis: { title: { text: title, font: { size: 9 } }, tickfont: { size: 9 }, nticks: 4, rangemode: 'tozero' } }, extra || {});
+      const cfg = { displayModeBar: false, responsive: true };
+      if (C.images.length) Plotly.newPlot('camImgPlot', [{ type: 'scatter', mode: 'lines+markers', x: iso(C.imgTime), y: C.images,
+        line: { color: '#6b4fa0', width: 1.5 }, marker: { size: 3, color: '#6b4fa0' }, hovertemplate: '%{x|%b %d %H:%M} UTC<br>%{y:,} images<extra></extra>' }],
+        lay('images'), cfg);
+      else document.getElementById('camImgPlot').style.display = 'none';
+      if (C.free.length) {
+        const tr = [{ type: 'scatter', mode: 'lines+markers', x: iso(C.diskTime), y: C.free, line: { color: '#2b5c8a', width: 1.5 },
+          marker: { size: 3, color: '#2b5c8a' }, hovertemplate: `%{x|%b %d %H:%M} UTC<br>%{y:.3f} ${C.freeUnits} free<extra></extra>` }];
+        if (s.fitT) tr.push({ type: 'scatter', mode: 'lines', x: iso(s.fitT), y: s.fitV, line: { color: '#b4501a', width: 1.5, dash: 'dash' }, hoverinfo: 'skip' });
+        const fl = lay(`free (${C.freeUnits})`); fl.yaxis.rangemode = 'normal';      // show the decline, not the whole card
+        Plotly.newPlot('camFreePlot', tr, fl, cfg);
+      } else document.getElementById('camFreePlot').style.display = 'none';
+      document.getElementById('camNote').textContent = 'From sci_solocam_image_files and sci_solocam_free_disk_space in the glider\'s .tbd/.tcd files.' +
+        (s.fitT ? ' Dashed: free-space trend used for the estimate.' : '') + (gb ? '' : ` Free-space units (${C.rawUnits || 'none given'}) not recognized; shown as reported.`);
+      document.getElementById('camCtl').style.display = '';
     }
   }
   if (D.absent && D.absent.length)

@@ -25,7 +25,9 @@ GitHub builds and publishes the site automatically every time you push to `main`
 | `viewer/index.html`, `viewer/plotly.min.js` | shared 3D curtain viewer (generated) |
 | `viewer/data/*.json` | one data file per deployment (generated) |
 | `scripts/` | Python that generates the files above from the NetCDF files |
-| `echo/*_echo.nc`, `echo.json` | echosounder layer per deployment (from `scripts/echo_ad2.py`) |
+| `gliders.json` | where the files coming off active gliders are (one folder per deployment; see below) |
+| `echo/*_echo.nc` | echosounder layer per deployment (from `scripts/echo_ad2.py`) |
+| `camera/*_camera.nc`, `cache/` | camera (SoloCam) status per deployment (from `scripts/solocam_tbd.py`) |
 
 The NetCDF files and the GEBCO grid are **not** stored here; only the generated data is.
 
@@ -99,6 +101,21 @@ python scripts/build_site.py  "C:\Claude_work\PROJECTS\Glider L-3 ncfiles"
 Files under the folder that are not depth × profile grids (e.g. a raw ERDDAP download) are
 skipped by the build with a note.
 
+### Files from active gliders
+
+Everything a glider sends goes in one folder per deployment, named exactly as on the site
+(glider-YYYYMMDD), under the folder set in `gliders.json`:
+
+```
+C:\Claude_work\PROJECTS\Active gliders\
+    amlr06-20261121\    .sbd/.tbd/.scd/.tcd, .ad2, .nlg, sys.log, ... (subfolders are fine)
+    chovy-20261203\
+```
+
+`echo_ad2.py --all` and `solocam_tbd.py --all` process every such folder; a new deployment needs
+only a new folder. When a glider is recovered, move its folder out (e.g. to `Recovered gliders`); its
+data stay on the site as last built.
+
 ### Echosounder layer (Nortek Signature 100, real-time)
 
 Gliders with a compact echosounder send `.ad2` files home with each surfacing. The curtain shows
@@ -114,8 +131,11 @@ git commit -m "Update echosounder layer"
 git push
 ```
 
-- `echo.json` maps each deployment to its `.ad2` folder; add a line per new deployment.
-  One deployment at a time: `python scripts/echo_ad2.py "<ad2 folder>" amlr08-20261119`.
+- `--all` processes every deployment folder in the active-gliders folder (see
+  [Files from active gliders](#files-from-active-gliders)); folders without `.ad2` files are skipped.
+  One deployment at a time: `python scripts/echo_ad2.py "<folder>" amlr08-20261119`.
+- A run never replaces an echo file with one holding fewer profiles or memory reports (for example
+  when `.ad2` files are missing from the folder); it says so and skips. `--force` overrides.
 - Each run rebuilds `echo/<deployment>_echo.nc` from every `.ad2` file in the folder. The glider
   sometimes sends a profile again (it can re-send its whole backlog), and the re-sent copy can differ
   slightly; records within 2 minutes are treated as one profile and the copy with the most depth
@@ -135,6 +155,37 @@ git push
   e.g. `amlr08-20261119` for `amlr08-20261119T2159`.
 - `python scripts/echo_plot.py echo/amlr08-20261119_echo.nc` writes echograms (70 kHz, 120 kHz,
   120 − 70 kHz) to a PNG next to the file (needs `matplotlib`).
+
+
+### Camera panel (SoloCam, real-time)
+
+The glider's science computer logs `sci_solocam_image_files` and `sci_solocam_free_disk_space`.
+They come home in the `.tbd`/`.tcd` files but are not in esdglider's NetCDF output (or on ERDDAP),
+so `scripts/solocam_tbd.py` reads them straight from those files with dbdreader (plain or
+compressed files and caches). The curtain shows a **Camera** panel: images on disk, images per day,
+free space, the rate it is being used and the date the camera is expected to run out of space,
+with a check that the image count is still going up.
+
+On the computer with the science files:
+
+```
+python scripts/solocam_tbd.py --all
+git add camera
+git commit -m "Update camera status"
+git push
+```
+
+- `--all` processes every deployment folder in the active-gliders folder (see
+  [Files from active gliders](#files-from-active-gliders)); folders without solocam data are skipped.
+  Card size per deployment (adds "% used"): `"camera": {"chovy-20261203": {"disk_gb": 2000}}` in
+  `gliders.json`. One deployment at a time: `python scripts/solocam_tbd.py "<folder>" chovy-20261203`.
+- Cache files (`.cac`) are kept in `cache/`; any a glider needs that are not there are downloaded from
+  [SWFSC/standard-glider-files](https://github.com/SWFSC/standard-glider-files) (internet needed).
+- Free disk space is read as **MB**: the glider's sensor list labels it `gbytes`, but only MB gives
+  sensible numbers (0.5–2.1 MB per image, 0.4–1.6 TB free). Set `"free_units"` for that deployment in `gliders.json` if a
+  camera reports differently.
+- Each run rebuilds `camera/<deployment>_camera.nc` from every file in the folder; values from
+  before the day before the deployment date are dropped.
 
 ### Regions
 

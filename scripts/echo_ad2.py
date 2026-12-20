@@ -4,13 +4,13 @@ echo_ad2.py - Build the echosounder layer for one glider deployment from Nortek 
 compact-echosounder .ad2 files (echo-telemetry records, ID 0x29 / DF=41) sent home by the glider.
 
     python scripts/echo_ad2.py AD2_FOLDER DEPLOYMENT [--out-dir echo] [--track-csv FILE]
-    python scripts/echo_ad2.py --all          # every deployment listed in echo.json
+    python scripts/echo_ad2.py --all          # every deployment folder in the active-gliders folder
 
     python scripts/echo_ad2.py "C:\\Claude_work\\PROJECTS\\AMLR26-27_ad2_files\\amlr08" amlr08-20261119
 
-echo.json (repository root) maps deployment names to their .ad2 folders, for --all:
-    {"amlr08-20261119": "C:\\Claude_work\\PROJECTS\\AMLR26-27_ad2_files\\amlr08", ...}
-A deployment whose folder has no echo data yet is reported and skipped.
+--all: every deployment folder under the active-gliders folder set in gliders.json (see
+active_gliders.py): one folder per deployment, named as on the site, holding everything the glider
+sends. A deployment whose folder has no .ad2 files (no echosounder) is reported and skipped.
 
 Writes echo/<DEPLOYMENT>_echo.nc: one combined file with every descent profile found in the folder
 (one copy per descent profile, see dedup(); rerun it on the whole folder each time new files arrive),
@@ -348,7 +348,20 @@ class Skip(Exception):
     """Nothing to write for this deployment (reported, not an error)."""
 
 
-def build_one(ad2_dir, deployment, out_dir, track_csv=None, dataset_id=None):
+def guard_shrink(out, n_prof, n_mem, force=False):
+    """Refuse to replace an echo file with one holding fewer profiles or memory reports (e.g. the
+    folder is missing .ad2 files that an earlier run had). --force overrides."""
+    if force or not out.exists():
+        return
+    with netCDF4.Dataset(out) as e:
+        old_p = e.dimensions["time"].size if "time" in e.dimensions else 0
+        old_m = e.dimensions["mem"].size if "mem" in e.dimensions else 0
+    if n_prof < old_p or n_mem < old_m:
+        raise Skip(f"{out.name} has {old_p} profiles and {old_m} memory reports; these files give only "
+                   f"{n_prof} and {n_mem}. Copy the missing .ad2 files into the folder (or use --force).")
+
+
+def build_one(ad2_dir, deployment, out_dir, track_csv=None, dataset_id=None, force=False):
     files = sorted(Path(ad2_dir).rglob("*.ad2"))
     if not files:
         raise Skip(f"no .ad2 files in {ad2_dir}")
@@ -378,6 +391,7 @@ def build_one(ad2_dir, deployment, out_dir, track_csv=None, dataset_id=None):
         if not mem:
             raise Skip("no echo-telemetry (0x29) records and no memory reports yet; nothing written")
         out = Path(out_dir) / f"{deployment}_echo.nc"
+        guard_shrink(out, 0, len(mem), force)
         before = out.read_bytes() if out.exists() else None
         write_echo(out, deployment, [], sn, cal, [], [], "none", mem)
         state = "unchanged" if before == out.read_bytes() else ("new" if before is None else "updated")
@@ -401,6 +415,7 @@ def build_one(ad2_dir, deployment, out_dir, track_csv=None, dataset_id=None):
         print(f"  note: no positions ({e}); the site interpolates along its own track")
 
     out = Path(out_dir) / f"{deployment}_echo.nc"
+    guard_shrink(out, len(profs), len(mem), force)
     before = out.read_bytes() if out.exists() else None
     write_echo(out, deployment, profs, sn, cal, lat, lon, src, mem)
     t0 = dt.datetime.fromtimestamp(t[0], dt.timezone.utc)
@@ -413,16 +428,18 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("ad2_dir", nargs="?", help="folder with the deployment's .ad2 files (searched recursively)")
     ap.add_argument("deployment", nargs="?", help="deployment name as on the site, e.g. amlr08-20261119")
-    ap.add_argument("--all", action="store_true", help="every deployment in echo.json (repository root)")
-    ap.add_argument("--config", default=str(ROOT / "echo.json"), help="default: %(default)s")
+    ap.add_argument("--all", action="store_true", help="every deployment folder in the active-gliders folder (gliders.json)")
+    ap.add_argument("--root", help="active-gliders folder (default: \"active_folder\" in gliders.json)")
     ap.add_argument("--out-dir", default=str(ROOT / "echo"), help="default: <repo>/echo")
+    ap.add_argument("--force", action="store_true", help="write even if the result has fewer profiles or memory reports than before")
     ap.add_argument("--track-csv", help="CSV with time,latitude,longitude instead of ERDDAP")
     ap.add_argument("--dataset-id", help="ERDDAP dataset ID (default: found from the deployment name)")
     a = ap.parse_args(argv)
 
     if a.all:
-        jobs = list(json.loads(Path(a.config).read_text(encoding="utf-8")).items())
-        jobs = [(folder, name) for name, folder in jobs]
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import active_gliders
+        jobs = [(str(folder), name) for name, folder in active_gliders.deployments(a.root)]
     elif a.ad2_dir and a.deployment:
         jobs = [(a.ad2_dir, a.deployment)]
     else:
@@ -430,9 +447,13 @@ def main(argv=None):
     for folder, name in jobs:
         try:
             build_one(folder, name, a.out_dir, a.track_csv if not a.all else None,
-                      a.dataset_id if not a.all else None)
+                      a.dataset_id if not a.all else None, a.force)
         except Skip as e:
             print(f"{name}: skipped - {e}")
+        except SystemExit as e:              # one bad deployment does not stop the others
+            if not a.all:
+                raise
+            print(f"{name}: FAILED - {e}")
 
 
 if __name__ == "__main__":
