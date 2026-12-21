@@ -4,3 +4,4 @@ contourpy
 plotly
 copernicusmarine
 pillow
+dbdreader
