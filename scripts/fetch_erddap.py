@@ -335,7 +335,8 @@ def locked_deployments(repo_index, allow):
         return {}
     out = {}
     for e in json.loads(Path(repo_index).read_text(encoding="utf-8")):
-        if not e.get("sourceDataset") and "*" not in allow and e["name"] not in allow:
+        if (not e.get("sourceDataset") and e.get("mode") != "realtime"      # glider-file grids never lock
+                and "*" not in allow and e["name"] not in allow):
             out[e["name"]] = e.get("file") or "published from a local file"
     return out
 

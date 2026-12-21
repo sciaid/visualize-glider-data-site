@@ -117,6 +117,17 @@ C:\Claude_work\PROJECTS\Active gliders\
 only a new folder. When a glider is recovered, move its folder out (e.g. to `Recovered gliders`); its
 data stay on the site as last built.
 
+**After each download, one command does everything built from these files:**
+
+```
+python scripts/update_gliders.py
+```
+
+It runs `echo_ad2.py`, `solocam_tbd.py`, `glider_health.py` and `realtime_tbd.py` with `--all` (one
+failing does not stop the others). Then commit `echo/`, `camera/`, `health/`, `realtime/` and
+`cache/` and push. Needs `pip install dbdreader gsw`.
+
+
 ### Echosounder layer (Nortek Signature 100, real-time)
 
 Gliders with a compact echosounder send `.ad2` files home with each surfacing. The curtain shows
@@ -157,6 +168,19 @@ git push
 - `python scripts/echo_plot.py echo/amlr08-20261119_echo.nc` writes echograms (70 kHz, 120 kHz,
   120 − 70 kHz) to a PNG next to the file (needs `matplotlib`).
 
+
+### Real-time curtains from the glider's own files
+
+The real-time upload to the IOOS Glider DAC is not regular, so `scripts/realtime_tbd.py` builds the
+real-time curtain grid straight from the deployment folder's `.tbd`/`.sbd` files
+(`realtime/<deployment>_glider-realtime-5m.nc`, same 5 m grid and samples as the ERDDAP real-time
+grids). On GitHub the site uses, for each real-time deployment, whichever is newer: the ERDDAP
+real-time grid, or the glider-file grid combined with the ERDDAP profiles from before the glider
+files start. Delayed-mode data always replace both. Values from the glider's files are raw (no
+dark-count or other corrections); the deployment page says so.
+
+Run locally builds of the site (`build_site.py` with your L3 folder) do not include `realtime/`;
+those deployments are built on GitHub.
 
 ### Glider health (real-time page)
 

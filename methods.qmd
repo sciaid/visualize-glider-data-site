@@ -110,6 +110,25 @@ average rate, and a small plot over the deployment. Each report is timed by the 
 block (reports without a clock reading are dated by the newest echo profile in the same file). This
 also works for instruments that send no processed echo profiles.
 
+## Real-time data from the glider's own files
+
+For a real-time deployment, the site can build the curtain from the files the glider sends
+(`scripts/realtime_tbd.py`) instead of waiting for the real-time upload to the IOOS Glider DAC:
+
+- **Depth** from `sci_water_pressure` (bar × 10 = dbar) and latitude with TEOS-10 `gsw.z_from_p`.
+- **Salinity** (PSS-78) from `sci_water_cond` (S/m × 10 = mS/cm), temperature and pressure with
+  `gsw.SP_from_C`; values outside 2–42 or with conductivity below 0.1 S/m are dropped.
+- **Chlorophyll, CDOM, 700 nm backscatter and oxygen** as the glider reports them
+  (`sci_flbbcd_chlor_units`, `_cdom_units`, `_bb_units`, `sci_oxy4_oxygen`): **raw values, no
+  corrections** (for example no dark-count correction), unlike the processed and delayed-mode data.
+- **Position**: the flight computer's `m_lat`/`m_lon` (dead-reckoned between GPS fixes),
+  interpolated to each sample time.
+- **Profiles**: a new profile at each turn between descending and ascending (a reversal of at least
+  3 m) or after a 10 min gap; then the same 5 m bin means as for the ERDDAP data.
+- **Combining sources**: when the glider-file data are newer than the ERDDAP real-time dataset, the
+  site shows the ERDDAP profiles from before the first glider-file profile, then the glider-file
+  profiles. Delayed-mode data replace both once published.
+
 ## Glider health
 
 The real-time page's glider health table is built by `scripts/glider_health.py` from the files the
