@@ -36,7 +36,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from solocam_tbd import CACHE_DIR, Skip, deployment_start, ensure_cache, merge, sci_files  # noqa: E402
+from solocam_tbd import CACHE_DIR, Skip, good_times, deployment_start, ensure_cache, merge, sci_files  # noqa: E402
 
 try:
     import netCDF4
@@ -88,7 +88,9 @@ def _get(dbd, p):
         t, v = dbd.get(p, continue_on_reading_error=True)
     except TypeError:
         t, v = dbd.get(p)
-    return np.asarray(t, float), np.asarray(v, float)
+    t, v = np.asarray(t, float), np.asarray(v, float)
+    ok = good_times(t)                                   # impossible time stamps (damaged files) out
+    return t[ok], v[ok]
 
 
 def read_flight(files, cache):
