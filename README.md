@@ -179,7 +179,7 @@ real-time grid, or the glider-file grid combined with the ERDDAP profiles from b
 files start. Delayed-mode data always replace both. Values from the glider's files are raw (no
 dark-count or other corrections); the deployment page says so.
 
-Run locally builds of the site (`build_site.py` with your L3 folder) do not include `realtime/`;
+Local builds of the site (`build_site.py` with your L3 folder) do not include `realtime/`;
 those deployments are built on GitHub.
 
 ### Glider health (real-time page)
