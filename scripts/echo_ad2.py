@@ -206,16 +206,29 @@ def memory_check(mem):
     return msg + f"; +{gb(grew)} in the last {days * 24:.0f} h, about {gb(rate)}/day overall", True
 
 
-def read_ad2(files):
+def read_ad2(files, start=None):
     """Echo-telemetry profiles and instrument serial numbers from .ad2 files (in received order,
-    i.e. sorted file names), one record per descent profile (see dedup)."""
-    recs, sns = [], set()
+    i.e. sorted file names), one record per descent profile (see dedup). An identity record whose
+    instrument clock (GETCLOCKSTR in the same block) is before `start` is not counted: gliders can
+    send an old stored header (e.g. amlr06 sent one dated 2025-11-23 from SN 107475 in Dec 2026)."""
+    recs, sns, stale = [], set(), set()
     for f in sorted(files):
         for rid, b in _records(f):
             if rid == 0xA0:
                 m = re.search(rb"SN=(\d+)", b)
                 if m:
-                    sns.add(int(m.group(1)))
+                    c = re.search(rb'GETCLOCKSTR,TIME="([^"]+)"', b)
+                    t = None
+                    if c:
+                        try:
+                            t = dt.datetime.strptime(c.group(1).decode()[:19], "%Y-%m-%d %H:%M:%S").replace(
+                                tzinfo=dt.timezone.utc).timestamp()
+                        except ValueError:
+                            t = None
+                    if start is not None and t is not None and t < start:
+                        stale.add((int(m.group(1)), Path(f).name, c.group(1).decode()[:19]))
+                    else:
+                        sns.add(int(m.group(1)))
             elif rid == 0x29:
                 off = b[1]
                 t = struct.unpack("<I", b[2:6])[0]
@@ -225,6 +238,9 @@ def read_ad2(files):
                 v = v[:ne * (nb + 1)].reshape(ne, nb + 1)
                 recs.append({"time": t, "freq": v[:, 0], "sv": v[:, 1:], "src": Path(f).name})
     kept, notes = dedup(recs)
+    for sn, f, t in sorted(stale):
+        if sn not in sns:
+            notes.append(f"ignored an old identity record from another instrument: SN {sn}, clock {t}, in {f}")
     return kept, sns, notes
 
 
@@ -363,12 +379,12 @@ def build_one(ad2_dir, deployment, out_dir, track_csv=None, dataset_id=None, for
     files = sorted(Path(ad2_dir).rglob("*.ad2"))
     if not files:
         raise Skip(f"no .ad2 files in {ad2_dir}")
-    profs, sns, notes = read_ad2(files)
     try:                                       # deployment start from its name (e.g. amlr06-20261121)
         start = dt.datetime.strptime(deployment.rsplit("-", 1)[1][:8], "%Y%m%d").replace(
             tzinfo=dt.timezone.utc).timestamp() - 86400
     except (IndexError, ValueError):
         start = None
+    profs, sns, notes = read_ad2(files, start)
     mem = read_memory(files, start)
     msg, ok = memory_check(mem)
     if len(sns) > 1:
@@ -385,7 +401,7 @@ def build_one(ad2_dir, deployment, out_dir, track_csv=None, dataset_id=None, for
     print(f"{deployment}: {len(files)} .ad2 files, {len(profs)} echo profiles, SN {sn} "
           f"({cal['glider']}, calibrated {cal['cal_date']})")
     for n in notes:
-        print(f"  differing copies of one profile - {n}")
+        print(("  note: " if n.startswith("ignored") else "  differing copies of one profile - ") + n)
     print(f"  {'' if ok else '!! '}{msg}")
     if not profs:
         if not mem:
