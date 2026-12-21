@@ -104,35 +104,43 @@ used.
 
 **Is it still recording?** Besides the processed profiles, the `.ad2` files carry the
 instrument's storage status (`RECSTAT`): memory used is the card's capacity minus its free space.
-It should rise with every report while the echosounder records raw data. The Echosounder panel
-shows memory used, a ✓ when it has grown over the last 12 h of reports (⚠ when it has not), the
+It should rise with every report while the echosounder records raw data. The glider health table on the
+real-time page shows memory used, a ✓ when it has grown over the last 12 h of reports (⚠ when it has not), the
 average rate, and a small plot over the deployment. Each report is timed by the instrument clock sent in the same status
-block (open markers: no clock reading, dated by the newest echo profile in the same file). This
-also works for instruments that send no processed echo profiles; the panel then shows only the
-memory check.
+block (reports without a clock reading are dated by the newest echo profile in the same file). This
+also works for instruments that send no processed echo profiles.
 
-## Battery
+## Glider health
 
-`scripts/battery_sbd.py` reads the glider's flight files (`.sbd`/`.scd`). **% remaining** =
-100 × (1 − `m_coulomb_amphr_total` / capacity), with the battery capacity per glider (or per
-deployment) from `gliders.json`. This is the same quantity the glider reports in its surface dialog
-as `m_lithium_battery_relative_charge`, from `f_coulomb_battery_capacity`; that value is not in
-the `.sbd` files. The coulomb counter, not the voltage, is used for the estimate because lithium
-primary packs keep a nearly flat voltage until close to empty.
+The real-time page's glider health table is built by `scripts/glider_health.py` from the files the
+gliders send. Rates use the reports of the last 72 h (the whole record when there is less), and
+dates assume the recent flight and sampling plan continues.
 
-- **Use rate**: least-squares slope of charge used against time over the reports of the last 72 h
-  (the whole record when there is less), in Ah/day and %/day.
-- **Recovery date**: when charge used reaches capacity × (1 − reserve) at that rate (reserve 15%),
-  counted from the last report. It assumes the recent flight and sampling plan continues.
-- **Hull**: hull vacuum and its change over 72 h; ✓ while all leak-detect voltages
-  (aft, forward, science bay) stay above 2.0 V (about 2.5 V when dry), ⚠ otherwise.
+- **Battery**: % remaining = 100 × (1 − `m_coulomb_amphr_total` / capacity), with the battery
+  capacity per glider (or per deployment) from `gliders.json`. This is the quantity the glider
+  reports in its surface dialog as `m_lithium_battery_relative_charge` (from
+  `f_coulomb_battery_capacity`), which is not in the `.sbd` files. The coulomb counter, not the
+  voltage, is used because lithium primary packs keep a nearly flat voltage until close to empty.
+  **Reserve reached**: when charge used reaches capacity × (1 − 15%) at the least-squares rate of
+  the last 72 h, counted from the last report.
+- **Camera** and **echosounder** storage: as in the sections below; ✓ when images or memory used
+  have grown over the last 12 h of reports.
+- **Instruments**: an instrument counts as used on a deployment once its `c_<instrument>_on`
+  flag has been ≥ 0 (−1 is off). ✓ when it was switched on in the last 24 h and its data in the
+  `.tbd` files are no more than 24 h older than the last report; ⚠ when it has been switched off for
+  24 h, or is on but its data stopped arriving.
+- **Hull**: ✓ while every leak-detect voltage (aft, forward, science bay) stays above 2.0 V (about
+  2.5 V when dry); the detail view also gives hull vacuum and its change over 72 h.
+- **Last 24 h**: distance along the GPS surfacing positions (the last fix of each surfacing) over
+  the last 24 h; the time span is shown when the reports cover more or less than that.
+- **Ends first**: the earliest of the battery-reserve, camera-full and echosounder-full dates.
 
 ## Camera (SoloCam)
 
 `scripts/solocam_tbd.py` reads `sci_solocam_image_files` (image files on the camera) and
 `sci_solocam_free_disk_space` from the glider's science files (`.tbd`/`.tcd`, and `.ebd`/`.ecd`
 when recovered). Free space is read as MB (the glider's sensor list labels it `gbytes`, but only MB gives sensible
-image sizes and card sizes) and shown in GB (1 GB = 1000 MB). The Camera panel shows:
+image sizes and card sizes) and shown in GB (1 GB = 1000 MB). The glider health table shows:
 
 - **Images**: the latest count, and the images taken since the first report. A drop in the count
   is read as a reset (camera restart or new folder), and the count after it as new images.

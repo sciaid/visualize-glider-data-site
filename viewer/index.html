@@ -48,23 +48,6 @@
     <h2>Echosounder</h2>
     <div class="seg" id="evars"></div>
     <div class="muted" id="echoNote" style="margin-top:4px"></div>
-    <div id="echoMem" style="display:none;margin-top:6px">
-      <div id="echoMemText" style="font-size:12px"></div>
-      <div id="echoMemPlot" style="height:110px"></div>
-    </div>
-  </div>
-  <div id="batCtl" style="display:none">
-    <h2>Battery</h2>
-    <div id="batText" style="font-size:12px"></div>
-    <div id="batPlot" style="height:110px"></div>
-    <div class="muted" id="batNote" style="font-size:11px"></div>
-  </div>
-  <div id="camCtl" style="display:none">
-    <h2>Camera</h2>
-    <div id="camText" style="font-size:12px"></div>
-    <div id="camImgPlot" style="height:100px"></div>
-    <div id="camFreePlot" style="height:100px"></div>
-    <div class="muted" id="camNote" style="font-size:11px"></div>
   </div>
 
   <h2>Colour</h2>
@@ -251,12 +234,7 @@
     b.onclick = () => { st.v = i; syncControls(); draw(); };
     varsEl.appendChild(b);
   });
-  if (E || D.echoMemory) document.getElementById('echoCtl').style.display = '';
-  if (!E && D.echoMemory) {
-    const m = D.echoMemory.meta || {};
-    document.getElementById('echoNote').innerHTML = 'No processed echo profiles received yet; the instrument records raw data on board.' +
-      (m.instrument ? `<br>${m.instrument}${m.instrument_serial_number ? ' SN ' + m.instrument_serial_number : ''}` : '');
-  }
+  if (E) document.getElementById('echoCtl').style.display = '';
   if (E) {
     const ev = document.getElementById('evars');
     E.vars.forEach((v, j) => {
@@ -272,124 +250,6 @@
       (m.calibration_date ? ` · calibrated Sv (${m.calibration_source || 'calibration'} ${m.calibration_date})` : '') +
       (m.instrument ? `<br>${m.instrument}${m.instrument_serial_number ? ' SN ' + m.instrument_serial_number : ''}` : '') +
       '<br>Placed along the glider track by time.';
-  }
-  {
-    // Storage used on the echosounder: it should keep growing while it records raw data
-    const M = D.echoMemory;
-    if (M && M.time.length) {
-      const n = M.time.length, last = n - 1, STALL_H = 12;
-      let ref = -1; for (let q = last; q >= 0; q--) if (M.time[q] <= M.time[last] - STALL_H * 3600) { ref = q; break; }
-      const rate = n > 1 ? (M.usedGB[last] - M.usedGB[0]) / Math.max((M.time[last] - M.time[0]) / 86400, 1e-6) : null;
-      const pct = 100 * M.usedGB[last] / M.totalGB;
-      let status;
-      if (ref < 0) status = `<span class="muted">less than ${STALL_H} h of reports so far</span>`;
-      else if (M.usedGB[last] > M.usedGB[ref]) status = `<span style="color:#1d7a3a;font-weight:600">✓ increasing</span> (+${(M.usedGB[last] - M.usedGB[ref]).toFixed(2)} GB in the last ${Math.round((M.time[last] - M.time[ref]) / 3600)} h)`;
-      else status = `<span style="color:#c0262d;font-weight:600">⚠ not increasing</span> for ${Math.round((M.time[last] - M.time[ref]) / 3600)} h: is the echosounder still recording?`;
-      document.getElementById('echoMemText').innerHTML =
-        `<b>Memory used</b> ${M.usedGB[last].toFixed(2)} of ${M.totalGB.toFixed(0)} GB (${pct.toFixed(1)}%) · ${status}` +
-        (rate > 0 ? `<br><span class="muted">about ${rate.toFixed(2)} GB/day · full in about ${Math.round((M.totalGB - M.usedGB[last]) / rate)} days · last report ${fmtT(M.time[last])}</span>` : '');
-      document.getElementById('echoMem').style.display = '';
-      Plotly.newPlot('echoMemPlot', [{ type: 'scatter', mode: 'lines+markers', x: M.time.map(s => new Date(s * 1000).toISOString()), y: M.usedGB,
-        line: { color: '#2b5c8a', width: 1.5 }, marker: { size: 4, color: M.estimated.map(e => e ? '#ffffff' : '#2b5c8a'), line: { color: '#2b5c8a', width: 1 } },
-        hovertemplate: '%{x|%b %d %H:%M} UTC<br>%{y:.2f} GB<extra></extra>' }],
-        { margin: { l: 34, r: 6, t: 4, b: 22 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', showlegend: false,
-          xaxis: { type: 'date', tickfont: { size: 9 }, nticks: 4 }, yaxis: { title: { text: 'GB', font: { size: 9 } }, tickfont: { size: 9 }, nticks: 4, rangemode: 'tozero' } },
-        { displayModeBar: false, responsive: true });
-    }
-  }
-  {
-    // Battery: % remaining from charge used and capacity, date the recovery reserve is reached, voltage,
-    // and hull vacuum / leak detect as a health check (from the glider's flight files)
-    const BT = D.battery;
-    if (BT && BT.series) {
-      const S = BT.series, s = BT.stats || {}, L = [], last = k => S[k] ? S[k].v[S[k].v.length - 1] : null;
-      if (s.pct != null) {
-        const col = s.pct - BT.reservePct < 5 ? 'color:#c0262d;font-weight:600' : s.pct - BT.reservePct < 15 ? 'color:#b4501a;font-weight:600' : 'font-weight:600';
-        L.push(`<b>Remaining</b> <span style="${col}">${s.pct.toFixed(1)}%</span> <span class="muted">(${last('amphr_total').toFixed(0)} of ${BT.capacityAh} Ah used)</span>`);
-      } else if (S.amphr_total) L.push(`<b>Charge used</b> ${last('amphr_total').toFixed(1)} Ah <span class="muted">(no capacity set)</span>`);
-      if (s.ahPerDay != null) L.push(`<span class="muted">using about ${s.ahPerDay.toFixed(1)} Ah/day` + (s.pctPerDay != null ? ` (${s.pctPerDay.toFixed(2)}%/day)` : '') + ` over the last ${s.rateWindowH} h</span>`);
-      if (s.daysToReserve != null) {
-        const d = s.daysToReserve, warn = d < 7 ? 'color:#c0262d;font-weight:600' : d < 21 ? 'color:#b4501a;font-weight:600' : '';
-        L.push(d <= 0 ? `<span style="color:#c0262d;font-weight:600">⚠ below the ${BT.reservePct}% recovery reserve</span>`
-          : `<span${warn ? ` style="${warn}"` : ''}>${BT.reservePct}% recovery reserve around <b>${fmtD(s.reserveTime)}</b> (${Math.round(d)} days after the last report)</span>`);
-      }
-      const v = last('voltage'), cur = last('current');
-      if (v != null || cur != null) L.push(`<span class="muted">${v != null ? v.toFixed(2) + ' V' : ''}${v != null && cur != null ? ' · ' : ''}${cur != null ? cur.toFixed(2) + ' A now' : ''}</span>`);
-      if (s.vacuum != null || s.leakMin != null) {
-        const leakOk = !(s.leakLow && s.leakLow.length);
-        L.push(`<b>Hull</b> ` + (s.vacuum != null ? `vacuum ${s.vacuum.toFixed(1)} inHg (${s.vacuumChange >= 0 ? '+' : ''}${s.vacuumChange.toFixed(1)} in 72 h) · ` : '') +
-          (s.leakMin != null ? (leakOk ? `<span style="color:#1d7a3a;font-weight:600">✓ leak detect dry</span> (lowest ${s.leakMin.toFixed(2)} V)`
-                                       : `<span style="color:#c0262d;font-weight:600">⚠ leak detect low</span> (${s.leakLow.join(', ')}: ${s.leakMin.toFixed(2)} V, below ${BT.leakWarnV} V)`) : ''));
-      }
-      const lt = Math.max(...Object.values(S).map(x => x.t[x.t.length - 1]));
-      L.push(`<span class="muted">last report ${fmtT(lt)}</span>`);
-      document.getElementById('batText').innerHTML = L.join('<br>');
-      document.getElementById('batCtl').style.display = '';
-      const iso = a => a.map(t => new Date(t * 1000).toISOString());
-      if (S.amphr_total && BT.capacityAh) {
-        const pct = S.amphr_total.v.map(a => 100 * (1 - a / BT.capacityAh));
-        Plotly.newPlot('batPlot', [
-          { type: 'scatter', mode: 'lines+markers', x: iso(S.amphr_total.t), y: pct, line: { color: '#1d7a3a', width: 1.5 }, marker: { size: 3, color: '#1d7a3a' },
-            hovertemplate: '%{x|%b %d %H:%M} UTC<br>%{y:.1f}% remaining<extra></extra>' }],
-          { margin: { l: 34, r: 6, t: 4, b: 22 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', showlegend: false,
-            xaxis: { type: 'date', tickfont: { size: 9 }, nticks: 4 }, yaxis: { title: { text: '%', font: { size: 9 } }, tickfont: { size: 9 }, nticks: 5, range: [0, 100] },
-            shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: BT.reservePct, y1: BT.reservePct, line: { color: '#c0262d', width: 1, dash: 'dash' } }] },
-          { displayModeBar: false, responsive: true });
-      } else document.getElementById('batPlot').style.display = 'none';
-      document.getElementById('batNote').textContent = `% remaining = 1 − m_coulomb_amphr_total / battery capacity (gliders.json). Red dashed line: ${BT.reservePct}% recovery reserve. From the glider's .sbd/.scd files.`;
-    }
-  }
-  {
-    // Camera (SoloCam): images taken and free storage, from the glider's science files
-    const C = D.camera;
-    if (C && (C.imgTime.length || C.diskTime.length)) {
-      const s = C.stats || {}, gb = C.freeUnits === 'GB', STALL_H = 12;
-      const fmtFree = v => gb ? (v >= 1000 ? (v / 1000).toFixed(2) + ' TB' : v >= 100 ? v.toFixed(0) + ' GB' : v.toFixed(2) + ' GB') : `${v} ${C.freeUnits}`;
-      const lines = [];
-      if (C.images.length) {
-        let st = '';
-        if (s.imgRecentH != null) st = s.imgRecent > 0
-          ? ` · <span style="color:#1d7a3a;font-weight:600">✓ taking images</span> (+${s.imgRecent.toLocaleString()} in the last ${s.imgRecentH} h)`
-          : ` · <span style="color:#c0262d;font-weight:600">⚠ no new images</span> for ${s.imgRecentH} h: is the camera still running?`;
-        else st = ` · <span class="muted">less than ${STALL_H} h of reports so far</span>`;
-        lines.push(`<b>Images</b> ${C.images[C.images.length - 1].toLocaleString()} on disk` +
-          (s.imagesTaken != null ? ` (${s.imagesTaken.toLocaleString()} since the first report${s.resets ? `, count reset ${s.resets}×` : ''})` : '') + st);
-        if (s.imgPerDay != null) lines.push(`<span class="muted">about ${Math.round(s.imgPerDay).toLocaleString()} images/day (last ${s.imgWindowH} h)` +
-          (s.mbPerImage ? ` · about ${s.mbPerImage} MB per image` : '') + '</span>');
-      }
-      if (C.free.length) {
-        const f = C.free[C.free.length - 1];
-        const pct = C.capacityGB && gb ? ` (${(100 * (1 - f / C.capacityGB)).toFixed(1)}% of ${C.capacityGB} GB used)` : '';
-        lines.push(`<b>Free space</b> ${fmtFree(f)}${pct}`);
-        if (s.daysLeft != null) {
-          const warn = s.daysLeft < 7 ? 'color:#c0262d;font-weight:600' : s.daysLeft < 21 ? 'color:#b4501a;font-weight:600' : '';
-          lines.push(`<span${warn ? ` style="${warn}"` : ' class="muted"'}>using about ${fmtFree(-s.freePerDay).replace(/(\.\d)\d( GB)/, '$1$2')}/day · out of space around ${fmtD(s.fullTime)}` +
-            ` (${Math.round(s.daysLeft)} days after the last report)</span>`);
-        } else if (s.freePerDay != null) lines.push('<span class="muted">free space is not going down over the last few days</span>');
-      }
-      const lastT = Math.max(C.imgTime[C.imgTime.length - 1] || 0, C.diskTime[C.diskTime.length - 1] || 0);
-      lines.push(`<span class="muted">last report ${fmtT(lastT)}</span>`);
-      document.getElementById('camText').innerHTML = lines.join('<br>');
-      document.getElementById('camCtl').style.display = '';          // visible before plotting, so plots fit the panel
-      const iso = a => a.map(t => new Date(t * 1000).toISOString());
-      const lay = (title, extra) => Object.assign({ margin: { l: 40, r: 6, t: 4, b: 22 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', showlegend: false,
-        xaxis: { type: 'date', tickfont: { size: 9 }, nticks: 4 }, yaxis: { title: { text: title, font: { size: 9 } }, tickfont: { size: 9 }, nticks: 4, rangemode: 'tozero' } }, extra || {});
-      const cfg = { displayModeBar: false, responsive: true };
-      if (C.images.length) Plotly.newPlot('camImgPlot', [{ type: 'scatter', mode: 'lines+markers', x: iso(C.imgTime), y: C.images,
-        line: { color: '#6b4fa0', width: 1.5 }, marker: { size: 3, color: '#6b4fa0' }, hovertemplate: '%{x|%b %d %H:%M} UTC<br>%{y:,} images<extra></extra>' }],
-        lay('images'), cfg);
-      else document.getElementById('camImgPlot').style.display = 'none';
-      if (C.free.length) {
-        const tr = [{ type: 'scatter', mode: 'lines+markers', x: iso(C.diskTime), y: C.free, line: { color: '#2b5c8a', width: 1.5 },
-          marker: { size: 3, color: '#2b5c8a' }, hovertemplate: `%{x|%b %d %H:%M} UTC<br>%{y:.3f} ${C.freeUnits} free<extra></extra>` }];
-        if (s.fitT) tr.push({ type: 'scatter', mode: 'lines', x: iso(s.fitT), y: s.fitV, line: { color: '#b4501a', width: 1.5, dash: 'dash' }, hoverinfo: 'skip' });
-        const fl = lay(`free (${C.freeUnits})`); fl.yaxis.rangemode = 'normal';      // show the decline, not the whole card
-        Plotly.newPlot('camFreePlot', tr, fl, cfg);
-      } else document.getElementById('camFreePlot').style.display = 'none';
-      document.getElementById('camNote').textContent = 'From sci_solocam_image_files and sci_solocam_free_disk_space in the glider\'s .tbd/.tcd files.' +
-        (s.fitT ? ' Dashed: free-space trend used for the estimate.' : '') + (gb ? '' : ` Free-space units (${C.rawUnits || 'none given'}) not recognized; shown as reported.`);
-      document.getElementById('camCtl').style.display = '';
-    }
   }
   if (D.absent && D.absent.length)
     document.getElementById('absent').textContent = `Not measured on this deployment: ${D.absent.map(a => a.label).join(', ')}.`;

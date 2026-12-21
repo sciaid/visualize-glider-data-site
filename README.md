@@ -27,7 +27,7 @@ GitHub builds and publishes the site automatically every time you push to `main`
 | `scripts/` | Python that generates the files above from the NetCDF files |
 | `gliders.json` | where the files coming off active gliders are (one folder per deployment; see below) |
 | `echo/*_echo.nc` | echosounder layer per deployment (from `scripts/echo_ad2.py`) |
-| `battery/*_battery.nc` | battery and hull status per deployment (from `scripts/battery_sbd.py`) |
+| `health/*_health.nc` | glider health per deployment (from `scripts/glider_health.py`), shown on the real-time page |
 | `camera/*_camera.nc`, `cache/` | camera (SoloCam) status per deployment (from `scripts/solocam_tbd.py`) |
 
 The NetCDF files and the GEBCO grid are **not** stored here; only the generated data is.
@@ -147,7 +147,7 @@ git push
   `TC − FC`, timed by the instrument clock `GETCLOCKSTR` in the same status block) and prints memory used, the growth over the last 12 h and the rate. If memory used has
   not increased for 12 h of reports it prints a line starting `!!` with a warning: the echosounder
   may have stopped recording raw data. The values are kept in the echo file (`mem_*`) and shown in
-  the curtain's Echosounder panel with a small plot. This also works for an instrument that sends
+  the glider health table on the real-time page (Echosounder column, plot in the row's details). This also works for an instrument that sends
   no processed echo profiles (e.g. amlr06-20261121): its echo file then holds only the memory
   reports. Reports from before the deployment date (bench tests) are left out.
 - Calibration offsets (Echoview Calibration Assistant) and calibration dates are in `CAL_TABLE`
@@ -158,17 +158,21 @@ git push
   120 − 70 kHz) to a PNG next to the file (needs `matplotlib`).
 
 
-### Battery panel (real-time)
+### Glider health (real-time page)
 
-`scripts/battery_sbd.py` reads `m_coulomb_amphr_total` (charge used), `m_coulomb_current`, `m_battery`
-(voltage), `m_vacuum` and the leak-detect voltages from the glider's `.sbd`/`.scd` files. The curtain's
-**Battery** panel shows % remaining (1 − charge used / battery capacity), the use rate over the last
-72 h, the date the recovery reserve is reached at that rate, voltage, and a hull check (vacuum change,
-✓ while every leak-detect voltage stays above 2.0 V).
+The real-time page has a **glider health** table: one row per glider out now with last report,
+distance over the last 24 h, battery % remaining and the date the 15% recovery reserve is reached,
+camera and echosounder storage, whether every instrument that is switched on is still sending data,
+the hull check, and which limit is reached first. Click a row for its plots. Each deployment page
+also shows a one-line summary above its curtain.
+
+`scripts/glider_health.py` builds `health/<deployment>_health.nc` from the files in each deployment
+folder (battery, hull, GPS and `c_*_on` from the `.sbd`/`.scd` files; the time each instrument's data
+last arrived from the `.tbd`/`.tcd` files). Camera and echosounder storage come from `camera/` and `echo/`.
 
 ```
-python scripts/battery_sbd.py --all
-git add battery
+python scripts/glider_health.py --all
+git add health
 ```
 
 Battery capacity (Ah) by glider and the recovery reserve are in `gliders.json`; capacity can change
@@ -180,12 +184,12 @@ between deployments, so a deployment entry overrides the glider's:
             "deployments": {"chovy-20270301": {"capacity_ah": 400}}}
 ```
 
-### Camera panel (SoloCam, real-time)
+### Camera storage (SoloCam, real-time)
 
 The glider's science computer logs `sci_solocam_image_files` and `sci_solocam_free_disk_space`.
 They come home in the `.tbd`/`.tcd` files but are not in esdglider's NetCDF output (or on ERDDAP),
 so `scripts/solocam_tbd.py` reads them straight from those files with dbdreader (plain or
-compressed files and caches). The curtain shows a **Camera** panel: images on disk, images per day,
+compressed files and caches). The real-time page's glider health table shows images on disk, images per day,
 free space, the rate it is being used and the date the camera is expected to run out of space,
 with a check that the image count is still going up.
 
@@ -193,8 +197,8 @@ On the computer with the science files:
 
 ```
 python scripts/solocam_tbd.py --all
-python scripts/battery_sbd.py --all
-git add camera battery
+python scripts/glider_health.py --all
+git add camera health
 git commit -m "Update camera status"
 git push
 ```
