@@ -419,7 +419,8 @@ HTML = r"""<!DOCTYPE html>
   if (anyM('model')) { const m = anyM('model').model; src.push(`Model: <a href="${m.doi}" target="_blank">${esc(m.source)}</a>, run of ${esc(m.today)}.`); }
   if (anyM('wcofs')) { const m = anyM('wcofs').wcofs; src.push(`Model: <a href="${m.doi}" target="_blank">${esc(m.source)}</a>, run of ${esc(m.run)}.`); }
   if (G.some(g => g.hfr)) src.push(`Observed: ${esc(G.find(g => g.hfr).hfr.source)}.`);
-  if (G.some(g => g.dac && g.dac.status === 'ok')) src.push('Glider-measured: u and v from each real-time dataset on the IOOS Glider DAC.');
+  { const ok = G.filter(g => g.dac && g.dac.status === 'ok'), srcs = [...new Set(ok.map(g => g.dac.source || 'u and v from each real-time dataset on the IOOS Glider DAC'))];
+    if (srcs.length) src.push('Glider-measured: ' + srcs.map(esc).join('; ') + '.'); }
   ['sst', 'ssta', 'sstw', 'chl', 'ice'].forEach(v => { const g = G.find(g => g.sat && g.sat[v]); if (g) src.push(`${v === 'sstw' ? 'Model SST' : v === 'ice' ? 'Sea ice' : v === 'ssta' ? 'SST anomaly' : 'Satellite'}: <a href="${g.sat[v].url}" target="_blank">${esc(g.sat[v].source)}</a>.`); });
   if (SP) src.push(`Other gliders: <a href="${SP.url}" target="_blank">${esc(SP.source)}</a> (<a href="${SP.doi}" target="_blank">Rudnick 2016</a>).`);
   if (C.made) src.push(`Updated ${esc(C.made)} by the daily site build.`);

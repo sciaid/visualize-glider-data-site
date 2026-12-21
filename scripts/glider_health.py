@@ -13,6 +13,7 @@ site's real-time page (one row per glider, click a row for its plots).
      m_coulomb_amphr_total, m_coulomb_current, m_battery      battery
      m_vacuum, m_leakdetect_voltage(_forward, _science)      hull
      m_gps_lat, m_gps_lon                                     distance over the last 24 h
+     m_water_vx, m_water_vy                                   depth-averaged currents (currents map)
      c_<instrument>_on (-1 off, >= 0 on)                      which instruments are switched on
    From the science files (.tbd/.tcd/.ebd/.ecd): the time each instrument's data last arrived.
 
@@ -62,6 +63,8 @@ FLIGHT = {   # sensor -> (variable in the health file, long name)
     "m_leakdetect_voltage_science": ("leak_science", "Leak detect voltage (science bay)"),
     "m_gps_lat": ("gps_lat", "GPS latitude"),
     "m_gps_lon": ("gps_lon", "GPS longitude"),
+    "m_water_vx": ("water_vx", "Depth-averaged current, eastward (glider-measured, per dive segment)"),
+    "m_water_vy": ("water_vy", "Depth-averaged current, northward (glider-measured, per dive segment)"),
 }
 # instrument: (label, c_*_on flag, science-variable prefixes whose arrival counts as data)
 INSTRUMENTS = {
