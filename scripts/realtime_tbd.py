@@ -15,6 +15,10 @@ Processing (raw values, no corrections):
   depth        from sci_water_pressure (bar -> dbar) and latitude, gsw.z_from_p
   temperature  sci_water_temp
   salinity     PSS-78 from sci_water_cond (S/m), temperature and pressure, gsw.SP_from_C
+  potential density and temperature   TEOS-10 (gsw sigma0 + 1000, pt0_from_t)
+               depth, salinity, density and potential temperature are computed as in
+               pyglider.utils (get_glider_depth, get_derived_eos_raw), which esdglider uses;
+               checked on chovy-20261203: identical depth and salinity
   chlorophyll, cdom, backscatter_700   sci_flbbcd_chlor_units, _cdom_units, _bb_units, as sent
                (no dark-count or other corrections, unlike the processed data)
   oxygen_concentration   sci_oxy4_oxygen, as sent
@@ -181,6 +185,12 @@ def build_one(folder, deployment, out_dir=OUT_DIR, cache_dir=None):
         cc = np.where(np.abs(t[near] - tp) <= 5, c[near], np.nan)
         sal = gsw.SP_from_C(cc * 10.0, cols["temperature"], pr)          # S/m -> mS/cm
         cols["salinity"] = np.where((cc > 0.1) & (sal > 2) & (sal < 42), sal, np.nan)
+        # as pyglider.utils.get_derived_eos_raw (TEOS-10), so these match the processed/ERDDAP data
+        lon_f = np.where(np.isfinite(lon), lon, np.nanmean(lon) if np.isfinite(lon).any() else 0.0)
+        sa = gsw.SA_from_SP(cols["salinity"], pr, lon_f, lat_for_depth)
+        ct = gsw.CT_from_t(sa, cols["temperature"], pr)
+        cols["potential_density"] = 1000 + gsw.sigma0(sa, ct)
+        cols["potential_temperature"] = gsw.pt0_from_t(cols["salinity"], cols["temperature"], pr)
     if u is not None:
         cols["u"] = step_interp(tp, *u); cols["v"] = step_interp(tp, *v)
 
@@ -196,7 +206,8 @@ def build_one(folder, deployment, out_dir=OUT_DIR, cache_dir=None):
         g = fetch_erddap.grid_dac(rawp, variables)
     fetch_erddap.fill_density(g)
     units = {var: unit for var, (_, unit) in SCI.items()}
-    units.update(salinity="1", u="m s-1", v="m s-1")
+    units.update(salinity="1", u="m s-1", v="m s-1", potential_density="kg m-3",
+                 potential_temperature="degree_Celsius")
     glider = deployment.rsplit("-", 1)[0]
     info = {"globals": {"glider_name": glider}, "units": units}
     row = {"deployment": deployment, "mode": "realtime", "datasetID": ""}
