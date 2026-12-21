@@ -220,14 +220,63 @@ def _date(t):
 # --------------------------------------------------------------------------- #
 # MUR SST
 # --------------------------------------------------------------------------- #
+PROBE_TIMEOUT = 20      # seconds for the once-per-run "is this server up?" check
+
+
+def _host(url):
+    import urllib.parse
+    return urllib.parse.urlparse(url).netloc
+
+
+def _unreachable(exc):
+    """True for errors that mean the server cannot be reached from here at all (no route, timeout,
+    refused, or a 403 to the whole build machine), as opposed to a bad request (404, 500)."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code == 403
+    return isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError, OSError))
+
+
+def server_check(url, workdir):
+    """Once per run and server: a quick request (PROBE_TIMEOUT s) to the server's front page. If it
+    fails, or a download from that server failed earlier for the same reason, every later request to
+    it in this run fails at once instead of waiting out timeouts again for each glider and layer.
+    The marker files live in the run's temporary folder, shared by the worker processes."""
+    host = _host(url)
+    down, up = Path(workdir) / f"down_{host}", Path(workdir) / f"up_{host}"
+    if down.exists():
+        raise ConnectionError(f"{host} not reachable earlier in this run")
+    if up.exists():
+        return
+    front = f"https://{host}/erddap/index.html" if "/erddap/" in url else f"https://{host}/"
+    try:
+        req = urllib.request.Request(front, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=PROBE_TIMEOUT) as r:
+            r.read(1)
+        up.touch()
+    except Exception as exc:
+        if _unreachable(exc):
+            down.touch()
+            raise ConnectionError(f"{host} not reachable ({type(exc).__name__}: {exc})") from None
+        up.touch()                       # answered, just not that page: let the real request try
+
+
+def mark_down(url, workdir):
+    Path(workdir, f"down_{_host(url)}").touch()
+
+
 def _get(url, path, tries=3):
+    workdir = Path(path).parent
+    server_check(url, workdir)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     for k in range(tries):
         try:
             with urllib.request.urlopen(req, timeout=180) as r, open(path, "wb") as f:
                 f.write(r.read())
             return
-        except Exception:
+        except Exception as exc:
+            if _unreachable(exc):
+                mark_down(url, workdir)          # the server went away: no retries, now or later
+                raise
             if k == tries - 1:
                 raise
             time.sleep(10 * (k + 1))
