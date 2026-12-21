@@ -6,9 +6,11 @@ __pycache__/
 !echo/*.nc
 !camera/*.nc
 !health/*.nc
+!realtime/*.nc
 !cache/*
 *.pdf
 /.erddap-cache/
 
 **/*.quarto_ipynb
 /currents/
+/.realtime-merged/

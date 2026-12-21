@@ -119,8 +119,44 @@ def file_meta(path):
         src_id = str(getattr(ds, "source_dataset", "") or "").strip()
         src_url = str(getattr(ds, "source_url", "") or "").strip()
         modified = str(getattr(ds, "date_modified", "") or "").strip()[:10] if src_id else ""
+        data_source = str(getattr(ds, "data_source", "") or "").strip()
     return {"name": name, "project": short_project(full), "projectFull": full,
-            "mode": mode, "sourceDataset": src_id, "sourceUrl": src_url, "modified": modified}
+            "mode": mode, "sourceDataset": src_id, "sourceUrl": src_url, "modified": modified,
+            "dataSource": data_source}
+
+
+def _end_time(path):
+    import netCDF4
+    import numpy as np
+    with netCDF4.Dataset(path) as ds:
+        t = np.ma.filled(ds["time"][:].astype("f8"), np.nan)
+    return float(np.nanmax(t)) if np.isfinite(t).any() else -np.inf
+
+
+def choose_file(name, fs):
+    """The file the site shows for one deployment (see main). May write a combined real-time grid."""
+    if len(fs) == 1:
+        return fs[0]
+    meta = {f: file_meta(f) for f in fs}
+    delayed = [f for f in fs if meta[f]["mode"] != "realtime"]
+    if delayed:
+        local = [f for f in delayed if not meta[f]["sourceDataset"]]
+        pick = (local or delayed)[0]
+    else:
+        glider = [f for f in fs if meta[f]["dataSource"] == "glider files"]
+        erddap = [f for f in fs if meta[f]["sourceDataset"]]
+        pick = max(fs, key=_end_time)
+        if glider and erddap and pick in glider:
+            import realtime_tbd
+            out = ROOT / ".realtime-merged" / f"{name}_merged-realtime-5m.nc"
+            out.parent.mkdir(exist_ok=True)
+            na, nb = realtime_tbd.merge_grids(erddap[0], pick, out)
+            print(f"  {name}: {na} ERDDAP real-time profiles + {nb} from the glider's files")
+            return str(out)
+    for f in fs:
+        if f != pick:
+            print(f"  {name}: using {Path(pick).name}, ignoring {Path(f).name}")
+    return pick
 
 
 def is_gridded(path):
@@ -158,7 +194,7 @@ def annotate_out_now(index, data_dir):
 REALTIME_NOTE = """::: {{.callout-warning}}
 ## Real-time data (provisional)
 {status}Data through {end}. Real-time data are sent while the glider is deployed: they are thinned,
-not quality-controlled and may have gaps. This page is replaced by the delayed-mode data once
+not quality-controlled and may have gaps.{raw} This page is replaced by the delayed-mode data once
 it is published.
 :::
 
@@ -180,6 +216,11 @@ def fmt_sensors(e):
 
 
 def fmt_source(e):
+    if e.get("dataSource") == "glider files":
+        return "built from the glider's own files (.sbd/.tbd): raw values, no corrections"
+    if e.get("dataSource") == "ERDDAP + glider files":
+        return (f"[{e['sourceDataset']}]({e['sourceUrl']}) on the IOOS Glider DAC ERDDAP (real-time), "
+                "with newer profiles built from the glider's own files (.sbd/.tbd): raw values, no corrections")
     if e.get("sourceUrl"):
         return (f"[{e['sourceDataset']}]({e['sourceUrl']}) on the IOOS Glider DAC ERDDAP"
                 + (" (real-time)" if e.get("mode") == "realtime" else "")
@@ -568,17 +609,15 @@ def main():
             (files if is_gridded(p) else skipped).append(str(p))
     for p in skipped:
         print(f"  skipping {Path(p).name}: not a gridded depth x profile file")
-    # One file per deployment: a local L3 file wins over an ERDDAP grid of the same deployment.
-    by_name = {}
+    # One file per deployment: delayed-mode data win (a local L3 file over an ERDDAP grid); for
+    # real-time data, a grid built from the glider's own files (realtime_tbd.py) is used when it is
+    # newer than the ERDDAP real-time grid, combined with the ERDDAP profiles from before it starts.
+    cands = {}
     for f in files:
-        m = file_meta(f)
-        if m["name"] in by_name and not m["sourceDataset"]:
-            print(f"  {m['name']}: using local file, ignoring {Path(by_name[m['name']]).name}")
-            by_name[m["name"]] = f
-        elif m["name"] in by_name:
-            print(f"  {m['name']}: using {Path(by_name[m['name']]).name}, ignoring {Path(f).name}")
-        else:
-            by_name[m["name"]] = f
+        cands.setdefault(file_meta(f)["name"], []).append(f)
+    by_name = {}
+    for name, fs in cands.items():
+        by_name[name] = choose_file(name, fs)
     files = sorted(by_name.values())
     if not files:
         print(f"No glider NetCDF files found in {a.nc_dirs}; keeping the deployments already on the site.")
@@ -636,7 +675,7 @@ def main():
             e["fingerprint"] = fps[f]
             e["echoFingerprint"] = echo_fps[f]
             e.pop("cameraFingerprint", None)
-            for k in ("project", "projectFull", "mode", "sourceDataset", "sourceUrl", "modified"):
+            for k in ("project", "projectFull", "mode", "sourceDataset", "sourceUrl", "modified", "dataSource"):
                 e[k] = meta[f][k]
         la = (e["latRange"][0] + e["latRange"][1]) / 2
         lo = (e["lonRange"][0] + e["lonRange"][1]) / 2
@@ -665,7 +704,9 @@ def main():
             realtime_note=REALTIME_NOTE.format(
                 end=e["end"],
                 status="**This glider is out now.** " if e.get("outNow") else
-                       "The glider has sent no data for over 14 days (recovered); delayed-mode data are not published yet. ")
+                       "The glider has sent no data for over 14 days (recovered); delayed-mode data are not published yet. ",
+                raw=(" Data from the glider's own files are raw values with no corrections (for example no "
+                     "dark-count correction of chlorophyll and CDOM).") if "glider files" in (e.get("dataSource") or "") else "")
                 if e.get("mode") == "realtime" else "",
             project_note=(f" · **Project:** {e['projectFull']}"
                           if e.get("projectFull") and e["projectFull"] != e.get("project") else ""))
