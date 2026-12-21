@@ -225,9 +225,7 @@ def read_ad2(files):
                 v = v[:ne * (nb + 1)].reshape(ne, nb + 1)
                 recs.append({"time": t, "freq": v[:, 0], "sv": v[:, 1:], "src": Path(f).name})
     kept, notes = dedup(recs)
-    for n in notes:
-        print(f"  differing copies of one profile - {n}")
-    return kept, sns
+    return kept, sns, notes
 
 
 # ----------------------------------------------------------------------------- glider track
@@ -365,7 +363,7 @@ def build_one(ad2_dir, deployment, out_dir, track_csv=None, dataset_id=None, for
     files = sorted(Path(ad2_dir).rglob("*.ad2"))
     if not files:
         raise Skip(f"no .ad2 files in {ad2_dir}")
-    profs, sns = read_ad2(files)
+    profs, sns, notes = read_ad2(files)
     try:                                       # deployment start from its name (e.g. amlr06-20261121)
         start = dt.datetime.strptime(deployment.rsplit("-", 1)[1][:8], "%Y%m%d").replace(
             tzinfo=dt.timezone.utc).timestamp() - 86400
@@ -386,6 +384,8 @@ def build_one(ad2_dir, deployment, out_dir, track_csv=None, dataset_id=None, for
         print(f"  note: SN {sn} is listed for {cal['glider']}, deployment is {glider}")
     print(f"{deployment}: {len(files)} .ad2 files, {len(profs)} echo profiles, SN {sn} "
           f"({cal['glider']}, calibrated {cal['cal_date']})")
+    for n in notes:
+        print(f"  differing copies of one profile - {n}")
     print(f"  {'' if ok else '!! '}{msg}")
     if not profs:
         if not mem:

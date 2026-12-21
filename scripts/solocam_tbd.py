@@ -62,6 +62,37 @@ CACHE_DIR = ROOT / "cache"          # .cac/.ccc files; missing ones are download
 CACHE_URL = "https://raw.githubusercontent.com/SWFSC/standard-glider-files/main/Cache/"
 
 
+TIME_MIN = 946684800.0            # 2000-01-01: earlier time stamps are glider-clock garbage
+
+
+def time_max():
+    """Latest believable time stamp: now + 2 days (later ones are garbage, e.g. a damaged file)."""
+    import time
+    return time.time() + 2 * 86400
+
+
+def good_times(t):
+    return np.isfinite(t) & (t >= TIME_MIN) & (t <= time_max())
+
+
+class _QuietStderr:
+    """Silence C-level stderr (dbdreader prints 'Reading from ... returned an error' for each read
+    of a damaged file) while checking files; restores it afterwards."""
+    def __enter__(self):
+        import os
+        try:
+            sys.stderr.flush()
+            self.fd = os.dup(2); self.null = os.open(os.devnull, os.O_WRONLY); os.dup2(self.null, 2)
+        except OSError:
+            self.fd = None
+        return self
+
+    def __exit__(self, *exc):
+        import os
+        if self.fd is not None:
+            os.dup2(self.fd, 2); os.close(self.fd); os.close(self.null)
+
+
 class Skip(Exception):
     """Nothing to write for this deployment (reported, not an error)."""
 
@@ -86,7 +117,7 @@ def ensure_cache(files, cache_dir):
         except dbdreader.DbdError as e:
             ids = getattr(getattr(e, "data", None), "missing_cache_files", None)
             if not ids:
-                print(f"  note: {Path(f).name} could not be read ({e}); skipped")
+                print(f"  note ({Path(f).parent.name}): {Path(f).name} could not be read ({e}); skipped")
                 continue
             for cid in ids:
                 missing.setdefault(cid, []).append(f)
@@ -101,12 +132,26 @@ def ensure_cache(files, cache_dir):
                 continue
         else:
             print(f"  !! cache {cid} not found in standard-glider-files; {len(missing[cid])} files skipped")
-    ok = []
-    for f in files:
-        try:
-            dbdreader.DBD(str(f), cacheDir=str(cache_dir)).close(); ok.append(f)
-        except dbdreader.DbdError:
-            pass
+    ok, bad = [], []
+    with _QuietStderr():                       # read each file once; damaged ones are skipped here
+        for f in files:
+            try:
+                d = dbdreader.DBD(str(f), cacheDir=str(cache_dir))
+            except dbdreader.DbdError:
+                continue                           # (reported above)
+            try:
+                names = d.parameterNames
+                key = next((n for n in ("m_present_time", "sci_m_present_time") if n in names), None)
+                if key:
+                    d.get(key)
+                ok.append(f)
+            except dbdreader.DbdError:
+                bad.append(Path(f).name)
+            finally:
+                d.close()
+    if bad:
+        where = Path(files[0]).parent.name if files else ""
+        print(f"  note ({where}): {len(bad)} damaged or incomplete file(s) skipped: {', '.join(bad)}")
     return ok
 
 
@@ -141,7 +186,7 @@ def read_solocam(files, cache_dir):
 def merge(t, v, start=None):
     """Sorted by time, one value per time stamp (real-time and delayed copies overlap), finite only,
     nothing before start."""
-    ok = np.isfinite(t) & np.isfinite(v) & (t > 0)
+    ok = good_times(t) & np.isfinite(v)
     if start is not None:
         ok &= t >= start
     t, v = t[ok], v[ok]

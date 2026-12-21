@@ -44,7 +44,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from solocam_tbd import CACHE_DIR, Skip, deployment_start, ensure_cache, sci_files  # noqa: E402
+from solocam_tbd import CACHE_DIR, Skip, good_times, deployment_start, ensure_cache, sci_files  # noqa: E402
 import fetch_erddap  # noqa: E402
 from profiles_esd import esd_profile_index  # noqa: E402
 
@@ -75,7 +75,7 @@ def _get(dbd, p):
     except TypeError:
         t, v = dbd.get(p)
     t, v = np.asarray(t, float), np.asarray(v, float)
-    ok = np.isfinite(t) & np.isfinite(v)
+    ok = good_times(t) & np.isfinite(v)                  # impossible time stamps (damaged files) out
     o = np.argsort(t[ok], kind="stable")
     return t[ok][o], v[ok][o]
 
