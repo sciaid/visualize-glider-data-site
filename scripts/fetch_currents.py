@@ -438,6 +438,8 @@ def hfr_currents(g, workdir):
     lat0, lat1 = max(lat0, HFR_BOX[0]), min(lat1, HFR_BOX[1])
     lon0, lon1 = max(lon0, HFR_BOX[2]), min(lon1, HFR_BOX[3])
     path = Path(workdir) / f"{g['name']}_hfr.nc"
+    import fetch_satellite as sat
+    sat.server_check(HFR_ERDDAP, workdir)          # once per run; fails at once if CoastWatch is down
     errors = []
     for attempt in range(3):
         for did, shift in HFR_DATASETS:
@@ -450,6 +452,9 @@ def hfr_currents(g, workdir):
                 break
             except Exception as exc:
                 errors.append(f"{did}: {exc}")
+                if sat._unreachable(exc):
+                    sat.mark_down(HFR_ERDDAP, workdir)
+                    raise RuntimeError("; ".join(errors[-2:])) from None
         else:
             time.sleep(20 * (attempt + 1))
             continue
