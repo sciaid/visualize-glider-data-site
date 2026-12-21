@@ -27,6 +27,7 @@ GitHub builds and publishes the site automatically every time you push to `main`
 | `scripts/` | Python that generates the files above from the NetCDF files |
 | `gliders.json` | where the files coming off active gliders are (one folder per deployment; see below) |
 | `echo/*_echo.nc` | echosounder layer per deployment (from `scripts/echo_ad2.py`) |
+| `battery/*_battery.nc` | battery and hull status per deployment (from `scripts/battery_sbd.py`) |
 | `camera/*_camera.nc`, `cache/` | camera (SoloCam) status per deployment (from `scripts/solocam_tbd.py`) |
 
 The NetCDF files and the GEBCO grid are **not** stored here; only the generated data is.
@@ -157,6 +158,28 @@ git push
   120 − 70 kHz) to a PNG next to the file (needs `matplotlib`).
 
 
+### Battery panel (real-time)
+
+`scripts/battery_sbd.py` reads `m_coulomb_amphr_total` (charge used), `m_coulomb_current`, `m_battery`
+(voltage), `m_vacuum` and the leak-detect voltages from the glider's `.sbd`/`.scd` files. The curtain's
+**Battery** panel shows % remaining (1 − charge used / battery capacity), the use rate over the last
+72 h, the date the recovery reserve is reached at that rate, voltage, and a hull check (vacuum change,
+✓ while every leak-detect voltage stays above 2.0 V).
+
+```
+python scripts/battery_sbd.py --all
+git add battery
+```
+
+Battery capacity (Ah) by glider and the recovery reserve are in `gliders.json`; capacity can change
+between deployments, so a deployment entry overrides the glider's:
+
+```json
+"battery": {"reserve_pct": 15,
+            "capacity_ah": {"amlr06": 800, "amlr08": 800, "calanus": 300, "chovy": 300},
+            "deployments": {"chovy-20270301": {"capacity_ah": 400}}}
+```
+
 ### Camera panel (SoloCam, real-time)
 
 The glider's science computer logs `sci_solocam_image_files` and `sci_solocam_free_disk_space`.
@@ -170,7 +193,8 @@ On the computer with the science files:
 
 ```
 python scripts/solocam_tbd.py --all
-git add camera
+python scripts/battery_sbd.py --all
+git add camera battery
 git commit -m "Update camera status"
 git push
 ```

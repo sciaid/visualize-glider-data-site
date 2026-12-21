@@ -48,6 +48,8 @@ except ImportError:  # pragma: no cover
 PLOTLY_CDN = "https://cdn.plot.ly/plotly-2.35.2.min.js"
 ECHO_DIR = Path(__file__).resolve().parent.parent / "echo"     # <deployment>_echo.nc from echo_ad2.py
 CAMERA_DIR = Path(__file__).resolve().parent.parent / "camera"  # <deployment>_camera.nc from solocam_tbd.py
+BATTERY_DIR = Path(__file__).resolve().parent.parent / "battery"  # <deployment>_battery.nc from battery_sbd.py
+LEAK_WARN_V = 2.0       # leak-detect voltage below this (dry ~2.5 V) -> warning
 # Echosounder layer: variables shown (calibrated Sv), with their labels
 ECHO_VARS = {"sv_70khz": "Sv 70 kHz", "sv_120khz": "Sv 120 kHz"}
 
@@ -173,6 +175,9 @@ def load(path, var_names, profile_step, bathy=None, echo_dir=None):
     cam = camera_block(name)
     if cam:
         data["camera"] = cam
+    bat = battery_block(name)
+    if bat:
+        data["battery"] = bat
     grids = bathy if isinstance(bathy, (list, tuple)) else ([bathy] if bathy is not None else [])
     grid = pick_bathy(grids, lat[idx], lon[idx]) if grids else None
     if grid is not None:
@@ -317,6 +322,68 @@ def camera_block(name, camera_dir=None):
     s = out["stats"]
     print(f"  camera: {it.size} image-count and {dt_.size} free-space reports"
           + (f"; {s['daysLeft']} days of space left at the current rate" if "daysLeft" in s else ""))
+    return out
+
+
+def battery_file(name, battery_dir=None):
+    p = Path(battery_dir or BATTERY_DIR) / f"{name}_battery.nc"
+    return p if p.exists() else None
+
+
+def battery_block(name, battery_dir=None, window_h=72.0):
+    """Battery panel from battery/<name>_battery.nc (battery_sbd.py): % remaining from charge used
+    (m_coulomb_amphr_total) and the battery capacity, the use rate over the last `window_h` hours
+    (least-squares slope of Ah used), the date the recovery reserve is reached at that rate, battery
+    voltage, and hull vacuum / leak-detect voltages as a health check."""
+    p = battery_file(name, battery_dir)
+    if p is None:
+        return None
+    out = {"series": {}}
+    with netCDF4.Dataset(p) as b:
+        cap = float(getattr(b, "battery_capacity_ah", np.nan))
+        out["reservePct"] = float(getattr(b, "recovery_reserve_pct", 15.0))
+        for var in ("amphr_total", "current", "voltage", "vacuum", "leak_aft", "leak_forward", "leak_science"):
+            if var in b.variables:
+                t, v = _f(b[f"{var}_time"]), _f(b[var])
+                ok = np.isfinite(t) & np.isfinite(v)
+                if ok.any():
+                    out["series"][var] = {"t": [int(x) for x in t[ok]], "v": [round(float(x), 4) for x in v[ok]]}
+    S = out["series"]
+    if not S:
+        return None
+    if np.isfinite(cap):
+        out["capacityAh"] = cap
+    st = {}
+    if "amphr_total" in S:
+        t, a = np.array(S["amphr_total"]["t"], float), np.array(S["amphr_total"]["v"], float)
+        w = np.where(t >= t[-1] - window_h * 3600)[0]
+        if w.size < 3 or t[-1] - t[w[0]] < 12 * 3600:
+            w = np.arange(t.size)
+        if w.size >= 2 and t[w[-1]] > t[w[0]]:
+            days = (t[w] - t[w[0]]) / 86400
+            rate = float(np.polyfit(days, a[w], 1)[0])               # Ah/day
+            st["ahPerDay"] = round(rate, 2); st["rateWindowH"] = round((t[w[-1]] - t[w[0]]) / 3600)
+            if np.isfinite(cap):
+                st["pctPerDay"] = round(100 * rate / cap, 3)
+        if np.isfinite(cap):
+            st["pct"] = round(100 * (1 - a[-1] / cap), 1)
+            reserve_ah = cap * (1 - out["reservePct"] / 100)
+            if st.get("ahPerDay", 0) > 0:
+                left = (reserve_ah - a[-1]) / st["ahPerDay"]
+                st["daysToReserve"] = round(float(left), 1)
+                st["reserveTime"] = int(t[-1] + left * 86400)
+    if "vacuum" in S:
+        t, v = np.array(S["vacuum"]["t"], float), np.array(S["vacuum"]["v"], float)
+        r = np.where(t >= t[-1] - window_h * 3600)[0]
+        st["vacuum"] = round(float(v[-1]), 2); st["vacuumChange"] = round(float(v[-1] - v[r[0]]), 2)
+    leaks = {k: S[k]["v"][-1] for k in ("leak_aft", "leak_forward", "leak_science") if k in S}
+    if leaks:
+        st["leakMin"] = round(min(leaks.values()), 3)
+        st["leakLow"] = [k.split("_")[1] for k, v in leaks.items() if v < LEAK_WARN_V]
+    out["stats"] = st
+    out["leakWarnV"] = LEAK_WARN_V
+    print(f"  battery: {st.get('pct', '?')}% remaining"
+          + (f", reserve ({out['reservePct']:g}%) in {st['daysToReserve']} days" if "daysToReserve" in st else ""))
     return out
 
 
@@ -919,7 +986,7 @@ def build_site(a, files, bathy):
                  "latRange": [min(d["lat"]), max(d["lat"])], "lonRange": [min(d["lon"]), max(d["lon"])],
                  "bathy": bool(d.get("bathy")), "processing": PROCESSING_VERSION,
                  "echo": bool(d.get("echo")), "echoProfiles": (d.get("echo") or {}).get("nProf", 0),
-                 "camera": bool(d.get("camera")),
+                 "camera": bool(d.get("camera")), "battery": bool(d.get("battery")),
                  "distanceKm": round(track_distance_km(d["lat"], d["lon"]), 1),
                  "days": round((d["time"][-1] - d["time"][0]) / 86400, 2)}
         index = [e for e in index if e["name"] != d["name"]] + [entry]
@@ -1032,6 +1099,12 @@ __PLOTLY__
       <div id="echoMemText" style="font-size:12px"></div>
       <div id="echoMemPlot" style="height:110px"></div>
     </div>
+  </div>
+  <div id="batCtl" style="display:none">
+    <h2>Battery</h2>
+    <div id="batText" style="font-size:12px"></div>
+    <div id="batPlot" style="height:110px"></div>
+    <div class="muted" id="batNote" style="font-size:11px"></div>
   </div>
   <div id="camCtl" style="display:none">
     <h2>Camera</h2>
@@ -1269,6 +1342,48 @@ __PLOTLY__
         { margin: { l: 34, r: 6, t: 4, b: 22 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', showlegend: false,
           xaxis: { type: 'date', tickfont: { size: 9 }, nticks: 4 }, yaxis: { title: { text: 'GB', font: { size: 9 } }, tickfont: { size: 9 }, nticks: 4, rangemode: 'tozero' } },
         { displayModeBar: false, responsive: true });
+    }
+  }
+  {
+    // Battery: % remaining from charge used and capacity, date the recovery reserve is reached, voltage,
+    // and hull vacuum / leak detect as a health check (from the glider's flight files)
+    const BT = D.battery;
+    if (BT && BT.series) {
+      const S = BT.series, s = BT.stats || {}, L = [], last = k => S[k] ? S[k].v[S[k].v.length - 1] : null;
+      if (s.pct != null) {
+        const col = s.pct - BT.reservePct < 5 ? 'color:#c0262d;font-weight:600' : s.pct - BT.reservePct < 15 ? 'color:#b4501a;font-weight:600' : 'font-weight:600';
+        L.push(`<b>Remaining</b> <span style="${col}">${s.pct.toFixed(1)}%</span> <span class="muted">(${last('amphr_total').toFixed(0)} of ${BT.capacityAh} Ah used)</span>`);
+      } else if (S.amphr_total) L.push(`<b>Charge used</b> ${last('amphr_total').toFixed(1)} Ah <span class="muted">(no capacity set)</span>`);
+      if (s.ahPerDay != null) L.push(`<span class="muted">using about ${s.ahPerDay.toFixed(1)} Ah/day` + (s.pctPerDay != null ? ` (${s.pctPerDay.toFixed(2)}%/day)` : '') + ` over the last ${s.rateWindowH} h</span>`);
+      if (s.daysToReserve != null) {
+        const d = s.daysToReserve, warn = d < 7 ? 'color:#c0262d;font-weight:600' : d < 21 ? 'color:#b4501a;font-weight:600' : '';
+        L.push(d <= 0 ? `<span style="color:#c0262d;font-weight:600">⚠ below the ${BT.reservePct}% recovery reserve</span>`
+          : `<span${warn ? ` style="${warn}"` : ''}>${BT.reservePct}% recovery reserve around <b>${fmtD(s.reserveTime)}</b> (${Math.round(d)} days after the last report)</span>`);
+      }
+      const v = last('voltage'), cur = last('current');
+      if (v != null || cur != null) L.push(`<span class="muted">${v != null ? v.toFixed(2) + ' V' : ''}${v != null && cur != null ? ' · ' : ''}${cur != null ? cur.toFixed(2) + ' A now' : ''}</span>`);
+      if (s.vacuum != null || s.leakMin != null) {
+        const leakOk = !(s.leakLow && s.leakLow.length);
+        L.push(`<b>Hull</b> ` + (s.vacuum != null ? `vacuum ${s.vacuum.toFixed(1)} inHg (${s.vacuumChange >= 0 ? '+' : ''}${s.vacuumChange.toFixed(1)} in 72 h) · ` : '') +
+          (s.leakMin != null ? (leakOk ? `<span style="color:#1d7a3a;font-weight:600">✓ leak detect dry</span> (lowest ${s.leakMin.toFixed(2)} V)`
+                                       : `<span style="color:#c0262d;font-weight:600">⚠ leak detect low</span> (${s.leakLow.join(', ')}: ${s.leakMin.toFixed(2)} V, below ${BT.leakWarnV} V)`) : ''));
+      }
+      const lt = Math.max(...Object.values(S).map(x => x.t[x.t.length - 1]));
+      L.push(`<span class="muted">last report ${fmtT(lt)}</span>`);
+      document.getElementById('batText').innerHTML = L.join('<br>');
+      document.getElementById('batCtl').style.display = '';
+      const iso = a => a.map(t => new Date(t * 1000).toISOString());
+      if (S.amphr_total && BT.capacityAh) {
+        const pct = S.amphr_total.v.map(a => 100 * (1 - a / BT.capacityAh));
+        Plotly.newPlot('batPlot', [
+          { type: 'scatter', mode: 'lines+markers', x: iso(S.amphr_total.t), y: pct, line: { color: '#1d7a3a', width: 1.5 }, marker: { size: 3, color: '#1d7a3a' },
+            hovertemplate: '%{x|%b %d %H:%M} UTC<br>%{y:.1f}% remaining<extra></extra>' }],
+          { margin: { l: 34, r: 6, t: 4, b: 22 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', showlegend: false,
+            xaxis: { type: 'date', tickfont: { size: 9 }, nticks: 4 }, yaxis: { title: { text: '%', font: { size: 9 } }, tickfont: { size: 9 }, nticks: 5, range: [0, 100] },
+            shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: BT.reservePct, y1: BT.reservePct, line: { color: '#c0262d', width: 1, dash: 'dash' } }] },
+          { displayModeBar: false, responsive: true });
+      } else document.getElementById('batPlot').style.display = 'none';
+      document.getElementById('batNote').textContent = `% remaining = 1 − m_coulomb_amphr_total / battery capacity (gliders.json). Red dashed line: ${BT.reservePct}% recovery reserve. From the glider's .sbd/.scd files.`;
     }
   }
   {

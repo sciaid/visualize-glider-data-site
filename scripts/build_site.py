@@ -177,6 +177,8 @@ def fmt_sensors(e):
         out += f" · echosounder: Sv 70 and 120 kHz ({e.get('echoProfiles', 0)} descent profiles; select it in the curtain)"
     if e.get("camera"):
         out += " · camera: images and free disk space (Camera panel in the curtain)"
+    if e.get("battery"):
+        out += " · battery: % remaining and recovery date (Battery panel in the curtain)"
     return out
 
 
@@ -567,7 +569,8 @@ def main():
         ep = glider_curtain.echo_file(meta[f]["name"])
         echo_fps[f] = fingerprint(ep) if ep else None
         cp = glider_curtain.camera_file(meta[f]["name"])
-        cam_fps[f] = fingerprint(cp) if cp else None
+        bp = glider_curtain.battery_file(meta[f]["name"])
+        cam_fps[f] = "|".join(fingerprint(x) if x else "-" for x in (cp, bp))
     known = {e.get("file"): e for e in index if e.get("file")}
     todo = [f for f in files
             if a.force or Path(f).name not in known

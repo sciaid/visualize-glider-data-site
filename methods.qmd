@@ -111,6 +111,22 @@ block (open markers: no clock reading, dated by the newest echo profile in the s
 also works for instruments that send no processed echo profiles; the panel then shows only the
 memory check.
 
+## Battery
+
+`scripts/battery_sbd.py` reads the glider's flight files (`.sbd`/`.scd`). **% remaining** =
+100 × (1 − `m_coulomb_amphr_total` / capacity), with the battery capacity per glider (or per
+deployment) from `gliders.json`. This is the same quantity the glider reports in its surface dialog
+as `m_lithium_battery_relative_charge`, from `f_coulomb_battery_capacity`; that value is not in
+the `.sbd` files. The coulomb counter, not the voltage, is used for the estimate because lithium
+primary packs keep a nearly flat voltage until close to empty.
+
+- **Use rate**: least-squares slope of charge used against time over the reports of the last 72 h
+  (the whole record when there is less), in Ah/day and %/day.
+- **Recovery date**: when charge used reaches capacity × (1 − reserve) at that rate (reserve 15%),
+  counted from the last report. It assumes the recent flight and sampling plan continues.
+- **Hull**: hull vacuum and its change over 72 h; ✓ while all leak-detect voltages
+  (aft, forward, science bay) stay above 2.0 V (about 2.5 V when dry), ⚠ otherwise.
+
 ## Camera (SoloCam)
 
 `scripts/solocam_tbd.py` reads `sci_solocam_image_files` (image files on the camera) and

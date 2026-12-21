@@ -1,3 +1,13 @@
 {
- "active_folder": "C:\\Claude_work\\PROJECTS\\Active gliders"
+ "active_folder": "C:\\Claude_work\\PROJECTS\\Active gliders",
+ "battery": {
+  "reserve_pct": 15,
+  "capacity_ah": {
+   "amlr06": 800,
+   "amlr08": 800,
+   "calanus": 300,
+   "chovy": 300
+  },
+  "deployments": {}
+ }
 }
