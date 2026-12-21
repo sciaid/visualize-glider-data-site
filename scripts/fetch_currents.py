@@ -110,11 +110,93 @@ def glider_dac(ds, now):
     return out
 
 
-def gliders(cache):
-    """Active real-time gliders from fetch_erddap.py grids."""
+REPO = Path(__file__).resolve().parent.parent
+SBD_SOURCE = "m_water_vx/m_water_vy from each glider's .sbd files"
+ERDDAP_SOURCE = "u and v from each real-time dataset on the IOOS Glider DAC"
+
+
+def sbd_dac(health_path, now):
+    """Glider-measured depth-averaged currents from the glider's own .sbd files (m_water_vx/vy, saved
+    in health/<deployment>_health.nc by glider_health.py), in the same form as glider_dac. The glider
+    computes them at each surfacing for the dive segment just finished; each value is placed at the
+    middle (in time and position) of that segment, between the last GPS fix before the dive and the
+    first fix after it. One value per surfacing (the last one computed there)."""
+    if not Path(health_path).exists():
+        return None
+    with netCDF4.Dataset(health_path) as ds:
+        if "water_vx" not in ds.variables or "water_vy" not in ds.variables:
+            return None
+        tu, u = _f(ds["water_vx_time"]), _f(ds["water_vx"]) * 100
+        tv, v = _f(ds["water_vy_time"]), _f(ds["water_vy"]) * 100
+        if "gps_lat" in ds.variables and "gps_lon" in ds.variables:
+            tg, gla, glo = _f(ds["gps_lat_time"]), _f(ds["gps_lat"]), _f(ds["gps_lon"])
+            if _f(ds["gps_lon_time"]).size != tg.size:
+                tg = gla = glo = np.array([])
+        else:
+            tg = gla = glo = np.array([])
+    if tu.size != tv.size or not np.allclose(tu, tv):
+        return {"status": "missing", "reason": "m_water_vx and m_water_vy do not line up", "source": SBD_SOURCE}
+    ok = np.isfinite(tu) & np.isfinite(u) & np.isfinite(v) & (np.hypot(u, v) < 150)
+    tu, u, v = tu[ok], u[ok], v[ok]
+    g = np.isfinite(tg) & np.isfinite(gla) & np.isfinite(glo) & (np.abs(gla) <= 90) & (np.abs(glo) <= 180)
+    tg, gla, glo = tg[g], gla[g], glo[g]
+    if not tu.size or tg.size < 2:
+        return {"status": "missing", "reason": "no m_water_vx/vy or GPS fixes in the .sbd files", "source": SBD_SOURCE}
+    # surfacings: GPS fixes less than 30 min apart; first fix = arrival, last fix = departure
+    grp = np.r_[0, np.cumsum(np.diff(tg) > 1800)]
+    first = np.array([np.where(grp == k)[0][0] for k in range(grp[-1] + 1)])
+    last = np.array([np.where(grp == k)[0][-1] for k in range(grp[-1] + 1)])
+    rows = {}
+    for t, uu, vv in zip(tu, u, v):
+        k = np.searchsorted(tg[first], t + 600, side="right") - 1      # surfacing it was computed at
+        if k < 1:
+            continue                                                    # no dive before it on record
+        a, b = last[k - 1], first[k]                                    # leave previous / arrive here
+        rows[k] = (0.5 * (tg[a] + tg[b]), 0.5 * (gla[a] + gla[b]), 0.5 * (glo[a] + glo[b]), uu, vv)
+    if not rows:
+        return {"status": "missing", "reason": "no dive segment with a current value", "source": SBD_SOURCE}
+    tt, lat, lon, u, v = (np.array(x) for x in zip(*[rows[k] for k in sorted(rows)]))
+    out = {"positions": "segment midpoint between GPS fixes", "n": int(u.size), "source": SBD_SOURCE}
+    if np.mean(u == v) > 0.9:
+        out.update(status="suspect", reason=f"u equals v in {np.mean(u == v):.0%} of segments")
+    elif np.percentile(np.hypot(u, v), 95) < 1:
+        out.update(status="suspect", reason="every value is below 1 cm/s")
+    else:
+        out["status"] = "ok"
+    recent = tt >= now - DAC_DAYS * 86400
+    if out["status"] == "ok" and recent.any():
+        r = lambda a, k: [round(float(x), k) for x in a[recent]]
+        out.update(t=[int(x) for x in tt[recent]], lat=r(lat, 4), lon=r(lon, 4), u=r(u, 1), v=r(v, 1))
+    elif out["status"] == "ok":
+        out.update(status="missing", reason=f"no values in the last {DAC_DAYS} days")
+    return out
+
+
+def _grid_paths(cache, realtime_dir):
+    """Real-time grid for each deployment: the ERDDAP one (fetch_erddap.py) or the one built from the
+    glider's own files (realtime_tbd.py), whichever reaches later."""
+    best = {}
+    cands = sorted(Path(cache, "ERDDAP").glob("*_erddap-realtime-5m.nc"))
+    if realtime_dir and Path(realtime_dir).exists():
+        cands += sorted(Path(realtime_dir).glob("*_glider-realtime-5m.nc"))
+    for p in cands:
+        try:
+            with netCDF4.Dataset(p) as ds:
+                name = str(getattr(ds, "deployment_name", p.stem.split("_")[0]))
+                t = _f(ds["time"]); end = float(np.nanmax(t)) if np.isfinite(t).any() else -np.inf
+        except OSError:
+            continue
+        if name not in best or end > best[name][1]:
+            best[name] = (p, end)
+    return [p for p, _ in best.values()]
+
+
+def gliders(cache, realtime_dir=REPO / "realtime", health_dir=REPO / "health"):
+    """Active real-time gliders from the real-time grids (ERDDAP or the glider's own files). Their
+    measured currents come from the glider's .sbd files when health/ has them, else from ERDDAP."""
     out = []
     now = dt.datetime.now(dt.timezone.utc).timestamp()
-    for p in sorted(Path(cache, "ERDDAP").glob("*_erddap-realtime-5m.nc")):
+    for p in _grid_paths(cache, realtime_dir):
         with netCDF4.Dataset(p) as ds:
             t, la, lo = _f(ds["time"]), _f(ds["latitude"]), _f(ds["longitude"])
             ok = np.isfinite(t) & np.isfinite(la) & np.isfinite(lo)
@@ -141,7 +223,12 @@ def gliders(cache):
                         "track": {"t": [int(x) for x in t[::step]], "lat": [round(float(x), 4) for x in la[::step]],
                                   "lon": [round(float(x), 4) for x in lo[::step]]},
                         "dac": glider_dac(ds, now),
+                        "grid": p.name,
                         "surface": sat.glider_surface(ds, now)})
+            out[-1]["dac"].setdefault("source", ERDDAP_SOURCE)
+            s = sbd_dac(Path(health_dir) / f"{out[-1]['name']}_health.nc", now)
+            if s and (s["status"] == "ok" or out[-1]["dac"]["status"] != "ok"):
+                out[-1]["dac"] = s                      # the glider's own values win
     return out
 
 
@@ -432,11 +519,13 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("cache", help="fetch_erddap.py output folder (holds ERDDAP/*_erddap-realtime-5m.nc)")
     ap.add_argument("out", help="folder for currents.json")
+    ap.add_argument("--realtime", default=str(REPO / "realtime"), help="realtime_tbd.py grids (default: %(default)s)")
+    ap.add_argument("--health", default=str(REPO / "health"), help="glider_health.py files (default: %(default)s)")
     a = ap.parse_args(argv)
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     made = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     result = {"made": made, "gliders": [], "notes": []}
-    gs = gliders(a.cache)
+    gs = gliders(a.cache, a.realtime, a.health)
     print(f"{len(gs)} active real-time gliders")
     try:                                    # SIO Spray gliders on Line 90 (map layer, off by default)
         result["spray"] = fetch_spray.spray_gliders()
@@ -460,7 +549,7 @@ def main(argv=None):
         for g in gs:
             print(f"  {g['name']}: {g['lat']:.3f}, {g['lon']:.3f}, dive depth {g['diveDepth']} m")
             d = g["dac"]
-            print(f"    glider-measured currents: {d['status']}"
+            print(f"    glider-measured currents ({d.get('source', '')}): {d['status']}"
                   + (f" ({d['reason']})" if d.get("reason") else "")
                   + (f", {len(d['u'])} segments in the last {DAC_DAYS} days, latest "
                      f"{np.hypot(d['u'][-1], d['v'][-1]):.0f} cm/s" if d.get("u") else ""))

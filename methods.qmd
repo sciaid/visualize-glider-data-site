@@ -312,15 +312,20 @@ Scripps Institution of Oceanography, served by NOAA CoastWatch ERDDAP), averaged
 2.4 m of the ocean and reaches a limited distance offshore; there is no HF radar near the
 Antarctic Peninsula.
 
-**Measured by the glider.** Each real-time dataset on the IOOS Glider DAC carries the glider's
-own depth-averaged current (`u`, `v`): the drift between the position the glider predicts from
-its flight model and the GPS fix when it surfaces, divided by the time underwater. It is one
-value per dive, averaged over the dive's depth and time, so compare it with the models' mean
-down to the dive depth (in the glider pop-up), not with the 0–100 m mean. Being derived from the
-flight model, it carries that model's errors. The map shows one purple arrow per dive for the
-last 7 days, at `lat_uv`/`lon_uv` where those are filled and at the profile position otherwise.
-Values that cannot be real are left off and the panel says why: `u` equal to `v` for nearly
-every dive, or every value below 1 cm/s.
+**Measured by the glider.** Each glider computes its own depth-averaged current at every
+surfacing: the drift between the position it predicts from its flight model and the GPS fix when
+it surfaces, divided by the time underwater (`m_water_vx`, `m_water_vy`). It is one value per
+dive segment, averaged over the dive's depth and time, so compare it with the models' mean down to
+the dive depth (in the glider pop-up), not with the 0–100 m mean. Being derived from the flight
+model, it carries that model's errors. The map takes these values from the glider's own `.sbd`
+files (saved by `glider_health.py`) and draws one purple arrow per dive segment for the last
+7 days, at the middle of the segment in time and position: halfway between the last GPS fix before
+the dive and the first fix after it. When a glider's `.sbd` values are not available, the map uses
+`u` and `v` from its real-time dataset on the IOOS Glider DAC, at `lat_uv`/`lon_uv` where those are
+filled and at the profile position otherwise. Values that cannot be real are left off and the panel
+says why: `u` equal to `v` for nearly every dive, or every value below 1 cm/s. (In December 2026
+the Glider DAC real-time datasets of the SWFSC gliders had `u` equal to `v` in every profile, which
+is why the `.sbd` values are used first.)
 
 Arrows are drawn every 2nd model cell (about 1/6°); colour and length show speed.
 
