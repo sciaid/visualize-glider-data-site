@@ -98,7 +98,7 @@ jobs:
         run: python scripts/fetch_currents.py .erddap-cache currents || echo "currents step failed; map shows gliders only"
 
       - name: Build site data (ERDDAP deployments are built here, not committed)
-        run: python scripts/build_site.py .erddap-cache bathymetry --erddap-status .erddap-cache/ERDDAP/status.json
+        run: python scripts/build_site.py .erddap-cache bathymetry realtime --erddap-status .erddap-cache/ERDDAP/status.json
 
       # Daily satellite SST and chlorophyll at each deployment's positions, for the strip above the
       # curtain (viewer/data/<name>.sat.json). Cached; a backlog is finished over several builds.
