@@ -31,7 +31,7 @@ left from bench tests or an earlier mission do not count.
 Writes camera/<DEPLOYMENT>_camera.nc with
   img_time, image_files           (number of image files the camera reports)
   disk_time, free_disk_space      (in the units the glider's file header gives)
-build_site.py / glider_curtain.py pick it up and show a Camera panel on the deployment's curtain.
+glider_health.py / build_site.py show it in the glider health table on the real-time page.
 
 Requirements: pip install dbdreader numpy netCDF4
 """

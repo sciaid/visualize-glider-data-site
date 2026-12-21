@@ -44,6 +44,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 
 import glider_curtain  # noqa: E402
+import glider_health   # noqa: E402
 import glider_tracks   # noqa: E402
 
 BATHY_KEYS = ("gebco", "etopo", "bathy")
@@ -64,7 +65,7 @@ toc: false
 
 **Sensors:** {sensors}
 
-<iframe src="../viewer/index.html?d={name}" title="3D curtain viewer: {name}"
+{health}<iframe src="../viewer/index.html?d={name}" title="3D curtain viewer: {name}"
         style="width:100%; height:86vh; border:1px solid #e2e0db; border-radius:6px;"></iframe>
 
 [Open the viewer full screen](../viewer/index.html?d={name}){{target="_blank"}} ·
@@ -175,8 +176,6 @@ def fmt_sensors(e):
         out += " · not measured: " + ", ".join(e["absent"])
     if e.get("echo"):
         out += f" · echosounder: Sv 70 and 120 kHz ({e.get('echoProfiles', 0)} descent profiles; select it in the curtain)"
-    if e.get("camera"):
-        out += " · camera: images and free disk space (Camera panel in the curtain)"
     return out
 
 
@@ -439,7 +438,28 @@ def walk_nc(folder):
     return sorted(out)
 
 
-def write_realtime(index, data_dir):
+def health_summaries(max_age_days=None):
+    """Glider health (glider_health.py) for every deployment with a health, camera or echo file whose
+    last report is within OUT_NOW_DAYS: {name: summary}."""
+    import datetime as dt
+    max_age_days = OUT_NOW_DAYS if max_age_days is None else max_age_days
+    names = set()
+    for d, suffix in (("health", "_health.nc"), ("camera", "_camera.nc"), ("echo", "_echo.nc")):
+        names |= {p.name[:-len(suffix)] for p in (ROOT / d).glob(f"*{suffix}")}
+    now = dt.datetime.now(dt.timezone.utc).timestamp()
+    out = {}
+    for n in sorted(names):
+        try:
+            s = glider_health.summarize(n)
+        except Exception as exc:                     # a bad file must not stop the site build
+            print(f"  health: {n} skipped ({exc})")
+            continue
+        if s and now - s["last"] <= max_age_days * 86400:
+            out[n] = s
+    return out
+
+
+def write_realtime(index, data_dir, health=None):
     """realtime.qmd: deployments shown from real-time data, with latest position and data age, and
     the map of gliders out now with forecast and observed currents (realtime_map/, data from
     fetch_currents.py in currents/currents.json)."""
@@ -482,6 +502,14 @@ quality-controlled and may have gaps. Each deployment moves to delayed-mode data
 when that is published.
 
 {{{{< include _status.md >}}}}
+
+## Glider health {{#glider-health}}
+
+How long each glider can keep going and whether anything needs attention, from the files the
+gliders send (updated when they are processed; see [Methods](methods.qmd#glider-health)). Sorted by
+the limit reached first; click a row for its plots.
+
+{glider_health.health_section(list((health or {}).values()))}
 
 ## Gliders out now and ocean currents
 
@@ -559,21 +587,18 @@ def main():
     idx_path = data_dir / "index.json"
     index = json.loads(idx_path.read_text()) if idx_path.exists() else []
 
-    # 1. Which files need (re)processing? (a new or changed echo or camera file counts as a change)
+    # 1. Which files need (re)processing? (a new or changed echo file counts as a change)
     meta = {f: file_meta(f) for f in files}
     fps = {f: fingerprint(f) for f in files}
-    echo_fps, cam_fps = {}, {}
+    echo_fps = {}
     for f in files:
         ep = glider_curtain.echo_file(meta[f]["name"])
         echo_fps[f] = fingerprint(ep) if ep else None
-        cp = glider_curtain.camera_file(meta[f]["name"])
-        cam_fps[f] = fingerprint(cp) if cp else None
     known = {e.get("file"): e for e in index if e.get("file")}
     todo = [f for f in files
             if a.force or Path(f).name not in known
             or known[Path(f).name].get("fingerprint") != fps[f]
             or known[Path(f).name].get("echoFingerprint") != echo_fps[f]
-            or known[Path(f).name].get("cameraFingerprint") != cam_fps[f]
             or known[Path(f).name].get("processing") != glider_curtain.PROCESSING_VERSION
             or not (data_dir / f"{known[Path(f).name]['name']}.json").exists()]
     print(f"{len(files)} glider files; {len(todo)} new or changed"
@@ -610,7 +635,7 @@ def main():
             f = by_file[e["file"]]
             e["fingerprint"] = fps[f]
             e["echoFingerprint"] = echo_fps[f]
-            e["cameraFingerprint"] = cam_fps[f]
+            e.pop("cameraFingerprint", None)
             for k in ("project", "projectFull", "mode", "sourceDataset", "sourceUrl", "modified"):
                 e[k] = meta[f][k]
         la = (e["latRange"][0] + e["latRange"][1]) / 2
@@ -627,6 +652,7 @@ def main():
     idx_path.write_text(json.dumps(index, indent=1), encoding="utf-8")
 
     # 5. Pages
+    health = health_summaries()
     print("\n== Pages ==")
     annotate_out_now(index, data_dir)
     (ROOT / "deployments").mkdir(exist_ok=True)
@@ -635,6 +661,7 @@ def main():
             name=e["name"], region=e.get("region") or "", project=e.get("project") or "", distance=fmt_distance(e), per_day=fmt_per_day(e), glider=e.get("glider") or "",
             start=e["start"], end=e["end"], profiles=e["profiles"], maxDepth=e["maxDepth"],
             area=fmt_area(e), source=fmt_source(e), sensors=fmt_sensors(e),
+            health=glider_health.status_line(health[e["name"]]) if e["name"] in health else "",
             realtime_note=REALTIME_NOTE.format(
                 end=e["end"],
                 status="**This glider is out now.** " if e.get("outNow") else
@@ -646,7 +673,7 @@ def main():
     write_deployments(index)
     write_summary(index)
     write_regionbar(index)
-    write_realtime(index, data_dir)
+    write_realtime(index, data_dir, health)
     if a.erddap_status and Path(a.erddap_status).exists():
         write_status(json.loads(Path(a.erddap_status).read_text(encoding="utf-8")), index)
     print(f"Wrote {len(index)} deployment pages. Next: commit and push (or open a pull request).")
