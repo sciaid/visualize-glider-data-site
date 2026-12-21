@@ -23,7 +23,9 @@ Processing (raw values, no corrections):
                (no dark-count or other corrections, unlike the processed data)
   oxygen_concentration   sci_oxy4_oxygen, as sent
   position     m_lat/m_lon (dead-reckoned between GPS fixes) from the flight files, interpolated
-               in time; profiles split at each turn between dive and climb (and at gaps > 10 min)
+               in time
+  profiles     as esdglider: findProfiles (profiles_esd.py) on m_depth on the merged flight +
+               science time base; samples between profiles are left out
   depth-averaged current   m_water_vx/m_water_vy, the value in effect during each profile
 
 build_site.py uses this grid for a real-time deployment when its data are newer than the ERDDAP
@@ -44,6 +46,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from solocam_tbd import CACHE_DIR, Skip, deployment_start, ensure_cache, sci_files  # noqa: E402
 import fetch_erddap  # noqa: E402
+from profiles_esd import esd_profile_index  # noqa: E402
 
 try:
     import netCDF4
@@ -61,8 +64,6 @@ SCI = {
     "backscatter_700": ("sci_flbbcd_bb_units", "m-1 sr-1"),
     "oxygen_concentration": ("sci_oxy4_oxygen", "umol L-1"),
 }
-TURN_M = 3.0         # a dive/climb turn must reverse by at least this many metres
-GAP_S = 600          # or a gap in the pressure record this long starts a new profile
 NOTE = ("Real-time data built from the files the glider sends (.sbd/.tbd): raw values with no "
         "corrections or quality control (for example no dark-count correction of chlorophyll and "
         "CDOM). Replaced by delayed-mode data once published.")
@@ -77,30 +78,6 @@ def _get(dbd, p):
     ok = np.isfinite(t) & np.isfinite(v)
     o = np.argsort(t[ok], kind="stable")
     return t[ok][o], v[ok][o]
-
-
-def split_profiles(t, depth, turn=TURN_M, gap=GAP_S):
-    """Profile number for each sample (time-sorted): a new profile at each turn between descending
-    and ascending (hysteresis `turn` m) and after a gap of `gap` s."""
-    pid = np.zeros(t.size, "i8")
-    if not t.size:
-        return pid
-    p, direction, ext = 0, 0, depth[0]        # direction +1 down, -1 up; ext = extreme so far
-    for i in range(1, t.size):
-        if t[i] - t[i - 1] > gap:
-            p += 1; direction = 0; ext = depth[i]
-        elif direction >= 0 and depth[i] > ext:
-            ext = depth[i]; direction = direction or (1 if depth[i] - depth[0] > turn else 0)
-        elif direction <= 0 and depth[i] < ext:
-            ext = depth[i]
-        if direction == 1 and ext - depth[i] > turn:          # was descending, now climbing
-            p += 1; direction = -1; ext = depth[i]
-        elif direction == -1 and depth[i] - ext > turn:       # was climbing, now descending
-            p += 1; direction = 1; ext = depth[i]
-        elif direction == 0 and abs(depth[i] - ext) > turn:
-            direction = 1 if depth[i] > ext else -1
-        pid[i] = p
-    return pid
 
 
 def step_interp(tq, t, v):
@@ -147,6 +124,7 @@ def build_one(folder, deployment, out_dir=OUT_DIR, cache_dir=None):
     # position (dead-reckoned) and depth-averaged current from the flight files
     lat = lon = np.full(tp.size, np.nan)
     u = v = None
+    tm = md = None
     if flight:
         f = dbdreader.MultiDBD(filenames=[str(x) for x in flight], cacheDir=str(cache))
         eng = set(f.parameterNames.get("eng", []))
@@ -164,14 +142,19 @@ def build_one(folder, deployment, out_dir=OUT_DIR, cache_dir=None):
                     break
         if "m_water_vx" in eng and "m_water_vy" in eng:
             u, v = _get(f, "m_water_vx"), _get(f, "m_water_vy")
+        if "m_depth" in eng:
+            tm, md = _get(f, "m_depth")
         f.close()
     lat_for_depth = np.where(np.isfinite(lat), lat, np.nanmedian(lat) if np.isfinite(lat).any() else 0.0)
     depth = -gsw.z_from_p(pr, lat_for_depth)
-    pid = split_profiles(tp, depth)
+    # profiles as esdglider: findProfiles on m_depth (merged flight + science times); samples between
+    # profiles (half-integer index) are left out, as in the IOOS Glider DAC data
+    pidx = esd_profile_index(tp, depth, tm, md)
+    pid = np.where(np.isfinite(pidx) & (pidx % 1 == 0), pidx, np.nan)
 
     # every variable onto the pressure time base (sensors sample together on the science computer;
     # nearest sample within 5 s, otherwise missing)
-    cols = {"profile_id": pid.astype(float), "time": tp, "latitude": lat, "longitude": lon, "depth": depth}
+    cols = {"profile_id": pid, "time": tp, "latitude": lat, "longitude": lon, "depth": depth}
     for var, (t, val) in raw.items():
         k = np.clip(np.searchsorted(t, tp), 1, max(t.size - 1, 1))
         if t.size < 2:

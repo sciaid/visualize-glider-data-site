@@ -124,13 +124,22 @@ For a real-time deployment, the site can build the curtain from the files the gl
   does (`get_glider_depth`, `get_derived_eos_raw`), which esdglider uses for SWFSC's processed data.
   Checked on chovy-20261203 (6,893 samples): identical depth, salinity and potential temperature;
   potential density within 3 × 10⁻⁸ kg m⁻³.
+- **Checked against the IOOS Glider DAC.** For chovy-20261203, December 14–18 2026, the
+  glider-file data were compared with the ERDDAP real-time dataset (`chovy-20261203T1450`): all
+  3,782 samples had the same time, position, pressure, temperature, conductivity, salinity,
+  potential density, chlorophyll, CDOM, backscatter and oxygen (to float precision); the 50 profiles
+  were the same (every sample in the same profile); and the gridded curtains matched in all
+  3,650 bins. The ERDDAP real-time chlorophyll and CDOM are the same raw values.
 - **Chlorophyll, CDOM, 700 nm backscatter and oxygen** as the glider reports them
   (`sci_flbbcd_chlor_units`, `_cdom_units`, `_bb_units`, `sci_oxy4_oxygen`): **raw values, no
   corrections** (for example no dark-count correction), unlike the processed and delayed-mode data.
 - **Position**: the flight computer's `m_lat`/`m_lon` (dead-reckoned between GPS fixes),
   interpolated to each sample time.
-- **Profiles**: a new profile at each turn between descending and ascending (a reversal of at least
-  3 m) or after a 10 min gap; then the same 5 m bin means as for the ERDDAP data.
+- **Profiles**: as SWFSC's esdglider does it: `findProfiles` (from esdglider, after the SOCIB glider
+  toolbox, with its default options) on the flight computer's `m_depth` on the merged flight and
+  science time base. Samples between profiles are left out, as are science data from times with
+  no flight-computer data (missing `.sbd` files), as in the Glider DAC data. Then the same 5 m bin
+  means as for the ERDDAP data.
 - **Combining sources**: when the glider-file data are newer than the ERDDAP real-time dataset, the
   site shows the ERDDAP profiles from before the first glider-file profile, then the glider-file
   profiles. Delayed-mode data replace both once published.

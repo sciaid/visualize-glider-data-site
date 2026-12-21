@@ -62,7 +62,11 @@ SAMPLE_PLOT_VARS = ["temperature", "salinity", "chlorophyll", "oxygen_concentrat
 DAC_VARS = ["u", "v", "time_uv", "lat_uv", "lon_uv"]
 # Grid file layout version, per data mode (only real-time grids hold samples and dac_* variables,
 # so a change to those does not force every delayed grid to download again).
-FORMAT = {"realtime": 5, "delayed": 3}   # realtime 5: profiles split where a profile_id repeats
+FORMAT = {"realtime": 6, "delayed": 3}   # realtime 5: profiles split where a profile_id repeats;
+                                         # realtime 6: samples at precise_time/_lat/_lon
+# In the Glider DAC profile format, time/latitude/longitude are one value per profile; the individual
+# samples' own time and position are precise_time/precise_lat/precise_lon (used for the sample points).
+PRECISE = {"time": "precise_time", "latitude": "precise_lat", "longitude": "precise_lon"}
 MISSING_GRACE_DAYS = 3     # keep a deployment this long after it disappears from the ERDDAP listing
 BATHY_KEYS = ("gebco", "etopo", "bathy")
 ID_RE = re.compile(r"^(?P<base>.+?-\d{8})T\d{4}(?P<delayed>-delayed)?$")
@@ -207,7 +211,11 @@ def grid_dac(path, variables, dz=DZ, max_depth=MAX_DEPTH):
     out = {"depth": centers, "profile": profiles}
     smp = {"profile": inv.astype("i4"), "depth": depth}              # individual samples, in file order
     for name in ("time", "latitude", "longitude"):
-        smp[name] = _f(ds[name])[good]
+        v = _f(ds[name])[good]
+        if PRECISE[name] in ds.variables:                  # the sample's own time / position
+            pv = _f(ds[PRECISE[name]])[good]
+            v = np.where(np.isfinite(pv), pv, v)
+        smp[name] = v
     for name in SAMPLE_PLOT_VARS:
         if name in variables and name in ds.variables:
             smp[name] = _f(ds[name])[good]
@@ -422,7 +430,8 @@ def main(argv=None):
         raw = out_dir / f"_download_{did}.nc"
         try:
             info = dataset_info(did)
-            want = BASE_VARS + [v for v in SAMPLE_VARS if v in info["variables"]]
+            want = (BASE_VARS + [v for v in PRECISE.values() if v in info["variables"]]
+                    + [v for v in SAMPLE_VARS if v in info["variables"]])
             if row["mode"] == "realtime":
                 want += [v for v in DAC_VARS if v in info["variables"]]
             print(f"\nDownloading {did} ({len(want)} variables) ...")
