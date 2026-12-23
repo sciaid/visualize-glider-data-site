@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -49,6 +50,11 @@ try:
     import netCDF4
 except ImportError:  # pragma: no cover
     sys.exit("netCDF4 is required:  pip install netCDF4 numpy dbdreader")
+
+# dbdreader logs "Requested parameters not found: X." once per file whose sensor list lacks X (older
+# files, or a sensor removed mid-deployment). Those files simply hold no X, so keep the log quiet.
+for _name in ("dbdreader", "dbdreader.py", "dbdreader.dbdreader"):
+    logging.getLogger(_name).setLevel(logging.ERROR)
 
 ROOT = Path(__file__).resolve().parent.parent
 IMG = "sci_solocam_image_files"
@@ -197,6 +203,30 @@ def merge(t, v, start=None):
     return t[keep], v[keep]
 
 
+def drop_placeholders(series):
+    """Drop records the camera sends as 0 images and 0 MB free at the same time stamp (seen on amlr06,
+    2026-12-22, out of time order): a camera cannot be full while holding no images. Also drops a
+    lone 0 free-space value between two non-zero ones."""
+    ti, im = series.get(IMG, (np.array([]), np.array([])))
+    td, fr = series.get(DISK, (np.array([]), np.array([])))
+    bad_i = np.zeros(ti.size, bool); bad_d = np.zeros(td.size, bool)
+    if ti.size and td.size:
+        zi, zd = ti[im == 0], td[fr == 0]
+        if zi.size and zd.size:
+            bad_i = (im == 0) & np.isin(np.round(ti), np.round(zd))
+            bad_d = (fr == 0) & np.isin(np.round(td), np.round(zi))
+    if fr.size > 2:
+        lone = np.zeros(fr.size, bool)
+        lone[1:-1] = (fr[1:-1] == 0) & (fr[:-2] > 0) & (fr[2:] > 0)
+        bad_d |= lone
+    out = dict(series)
+    if IMG in series:
+        out[IMG] = (ti[~bad_i], im[~bad_i])
+    if DISK in series:
+        out[DISK] = (td[~bad_d], fr[~bad_d])
+    return out, int(bad_i.sum() + bad_d.sum())
+
+
 def write_camera(path, deployment, series, units, nfiles, disk_gb=None, file_units=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -243,6 +273,7 @@ def build_one(folder, deployment, out_dir, cache_dir=None, disk_gb=None, free_un
         units[DISK] = free_units
     start = deployment_start(deployment)
     series = {k: merge(t, v, start) for k, (t, v) in raw.items()}
+    series, dropped = drop_placeholders(series)
     if not any(t.size for t, _ in series.values()):
         raise Skip("the solocam sensors hold no values since the deployment started")
     out = Path(out_dir) / f"{deployment}_camera.nc"
@@ -250,6 +281,8 @@ def build_one(folder, deployment, out_dir, cache_dir=None, disk_gb=None, free_un
     write_camera(out, deployment, series, units, len(files), disk_gb, file_units)
     state = "unchanged" if before == out.read_bytes() else ("new" if before is None else "updated")
     print(f"{deployment}: {len(files)} science files (cache {cache})")
+    if dropped:
+        print(f"  note: dropped {dropped} placeholder value(s) (0 images and 0 MB free reported together)")
     for name, (t, v) in series.items():
         if t.size:
             t1 = dt.datetime.fromtimestamp(t[-1], dt.timezone.utc)
