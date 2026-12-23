@@ -248,8 +248,9 @@ def camera_summary(name, camera_dir=CAMERA_DIR):
             return t[ok], v[ok]
         it, im = pair("img_time", "image_files")
         dt_, fr = pair("disk_time", "free_disk_space")
-        (it, im), (dt_, fr) = (lambda d: (d[IMG], d[DISK]))(
-            drop_placeholders({IMG: (it, im), DISK: (dt_, fr)})[0])   # files written before the filter
+        filtered, _ = drop_placeholders({IMG: (it, im), DISK: (dt_, fr)})   # files written before the filter
+        it, im = filtered[IMG]
+        dt_, fr = filtered[DISK]
         unit = str(getattr(c["free_disk_space"], "units", "")).lower() if "free_disk_space" in c.variables else ""
     k = {"bytes": 1, "kbytes": 1e3, "mbytes": 1e6, "gbytes": 1e9}.get(unit, 1e6)
     fr = fr * k / 1e9                                                    # GB

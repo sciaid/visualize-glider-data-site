@@ -204,27 +204,22 @@ def merge(t, v, start=None):
 
 
 def drop_placeholders(series):
-    """Drop records the camera sends as 0 images and 0 MB free at the same time stamp (seen on amlr06,
-    2026-12-22, out of time order): a camera cannot be full while holding no images. Also drops a
-    lone 0 free-space value between two non-zero ones."""
+    """Drop camera values that cannot be real readings.
+
+    - Free space of 0 MB: the camera stops taking images before its card is completely full, so a
+      0 is never a real reading (amlr06 sent one on 2026-12-22, out of time order).
+    - An image count of 0 at the same time stamp as a 0 free-space value (the same placeholder record).
+    Returns (filtered series, {"zero_free": n, "zero_images": n})."""
     ti, im = series.get(IMG, (np.array([]), np.array([])))
     td, fr = series.get(DISK, (np.array([]), np.array([])))
-    bad_i = np.zeros(ti.size, bool); bad_d = np.zeros(td.size, bool)
-    if ti.size and td.size:
-        zi, zd = ti[im == 0], td[fr == 0]
-        if zi.size and zd.size:
-            bad_i = (im == 0) & np.isin(np.round(ti), np.round(zd))
-            bad_d = (fr == 0) & np.isin(np.round(td), np.round(zi))
-    if fr.size > 2:
-        lone = np.zeros(fr.size, bool)
-        lone[1:-1] = (fr[1:-1] == 0) & (fr[:-2] > 0) & (fr[2:] > 0)
-        bad_d |= lone
+    bad_d = fr == 0
+    bad_i = (im == 0) & np.isin(np.round(ti), np.round(td[bad_d]))
     out = dict(series)
     if IMG in series:
         out[IMG] = (ti[~bad_i], im[~bad_i])
     if DISK in series:
         out[DISK] = (td[~bad_d], fr[~bad_d])
-    return out, int(bad_i.sum() + bad_d.sum())
+    return out, {"zero_free": int(bad_d.sum()), "zero_images": int(bad_i.sum())}
 
 
 def write_camera(path, deployment, series, units, nfiles, disk_gb=None, file_units=None):
@@ -281,8 +276,11 @@ def build_one(folder, deployment, out_dir, cache_dir=None, disk_gb=None, free_un
     write_camera(out, deployment, series, units, len(files), disk_gb, file_units)
     state = "unchanged" if before == out.read_bytes() else ("new" if before is None else "updated")
     print(f"{deployment}: {len(files)} science files (cache {cache})")
-    if dropped:
-        print(f"  note: dropped {dropped} placeholder value(s) (0 images and 0 MB free reported together)")
+    if dropped["zero_free"]:
+        msg = f"  note: dropped {dropped['zero_free']} free-space value(s) of 0 MB (not a real reading)"
+        if dropped["zero_images"]:
+            msg += f" and {dropped['zero_images']} image count(s) of 0 sent with them"
+        print(msg)
     for name, (t, v) in series.items():
         if t.size:
             t1 = dt.datetime.fromtimestamp(t[-1], dt.timezone.utc)
