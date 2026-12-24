@@ -418,13 +418,13 @@ def _cls(days):
     return "hb-red" if days is not None and days < 7 else "hb-amber" if days is not None and days < 21 else ""
 
 
-def _ago(t, now):
-    """'14 h ago (Dec 24 06:12 UTC)': the age is worked out when the site is built, so the time
-    stamp lets a reader check it on a page that is a few hours old."""
-    h = (now - t) / 3600
+def _ago(t, now, source=None):
+    """'14 h ago (Dec 24 06:12 UTC, Glider DAC)': the age is worked out when the site is built, so
+    the time stamp lets a reader check it on a page that is a few hours old."""
+    h = max(0.0, (now - t) / 3600)
     age = f"{h:.0f} h ago" if h < 48 else f"{h / 24:.1f} days ago"
     stamp = dt.datetime.fromtimestamp(t, dt.timezone.utc)
-    return f"{age} ({stamp:%b} {stamp.day} {stamp:%H:%M} UTC)"
+    return f"{age} ({stamp:%b} {stamp.day} {stamp:%H:%M} UTC" + (f", {source})" if source else ")")
 
 
 def status_line(s, now=None, link="../realtime.qmd#glider-health"):
@@ -444,7 +444,7 @@ def status_line(s, now=None, link="../realtime.qmd#glider-health"):
     hull = s.get("hull", {})
     if hull.get("leakLow"):
         parts.append("⚠ leak detect low")
-    parts.append(f"last report {_ago(s['last'], now)}")
+    parts.append(f"last report {_ago(s['last'], now, s.get('lastSource'))}")
     return f"**Glider health:** {' · '.join(parts)} · [all gliders]({link})\n\n"
 
 
@@ -457,7 +457,7 @@ def health_section(summaries, now=None):
         n = s["name"]
         b, c, e, h = s.get("battery"), s.get("camera"), s.get("echo"), s.get("hull", {})
         cells = [f'<td><a href="deployments/{esc(n)}.html">{esc(n)}</a></td>',
-                 f'<td data-sort="{s["last"]}">{_ago(s["last"], now)}</td>']
+                 f'<td data-sort="{s["last"]}">{_ago(s["last"], now, s.get("lastSource"))}</td>']
         d24 = s.get("dist24")
         cells.append(f'<td data-sort="{d24["km"] if d24 else ""}">' + (f'{d24["km"]:.1f} km' + (
             f' <span class="hb-muted">({d24["hours"]:.0f} h)</span>' if abs(d24["hours"] - 24) >= 2 else "") if d24 else "—") + "</td>")
@@ -495,7 +495,7 @@ def health_section(summaries, now=None):
 HEALTH_HTML = """```{=html}
 <div class="table-responsive">
 <table class="table table-sm hb-table" id="hbTable">
-<thead><tr><th>Glider</th><th title="Time of the newest data in the glider files copied to the active-gliders folder (glider clock, UTC). The age is worked out when the site is built.">Last report</th><th title="Along the surfacing GPS positions">Last 24 h</th>
+<thead><tr><th>Glider</th><th title="Time of the newest data from the glider (glider clock, UTC): the newer of the glider files in the active-gliders folder and the Glider DAC, named in brackets. The age is worked out when the site is built.">Last report</th><th title="Along the surfacing GPS positions">Last 24 h</th>
 <th>Battery</th><th title="Charge used reaches the recovery reserve at the last 72 h rate">Reserve reached</th>
 <th>Camera full</th><th>Echosounder</th><th>Instruments</th><th>Hull</th><th>Ends first</th></tr></thead>
 <tbody>

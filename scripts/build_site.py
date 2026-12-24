@@ -479,9 +479,32 @@ def walk_nc(folder):
     return sorted(out)
 
 
-def health_summaries(max_age_days=None):
+def dac_last_times(manifest_path=None, grid_files=()):
+    """{deployment: time of its newest data on the Glider DAC (epoch s)}: ERDDAP's maxTime from
+    fetch_erddap.py's manifest.json, else the last profile in the ERDDAP grid file."""
+    import datetime as dt
+    out = {}
+    for f in grid_files:
+        try:
+            m = file_meta(f)
+            if m["sourceDataset"]:
+                out[m["name"]] = max(out.get(m["name"], 0), _end_time(f))
+        except (OSError, KeyError):
+            pass
+    if manifest_path and Path(manifest_path).exists():
+        for dep, m in json.loads(Path(manifest_path).read_text(encoding="utf-8")).items():
+            try:
+                t = dt.datetime.fromisoformat(str(m["maxTime"]).replace("Z", "+00:00")).timestamp()
+            except (KeyError, ValueError):
+                continue
+            out[dep] = max(out.get(dep, 0), t)
+    return out
+
+
+def health_summaries(max_age_days=None, dac_last=None):
     """Glider health (glider_health.py) for every deployment with a health, camera or echo file whose
-    last report is within OUT_NOW_DAYS: {name: summary}."""
+    last report is within OUT_NOW_DAYS: {name: summary}. "Last report" is the newest of the glider's
+    own files and the Glider DAC (dac_last, from dac_last_times)."""
     import datetime as dt
     max_age_days = OUT_NOW_DAYS if max_age_days is None else max_age_days
     names = set()
@@ -495,6 +518,11 @@ def health_summaries(max_age_days=None):
         except Exception as exc:                     # a bad file must not stop the site build
             print(f"  health: {n} skipped ({exc})")
             continue
+        if s:
+            dac = (dac_last or {}).get(n)
+            s["lastSource"] = "glider files"
+            if dac and dac > s["last"]:
+                s["last"], s["lastSource"] = int(dac), "Glider DAC"
         if s and now - s["last"] <= max_age_days * 86400:
             out[n] = s
     return out
@@ -691,7 +719,8 @@ def main():
     idx_path.write_text(json.dumps(index, indent=1), encoding="utf-8")
 
     # 5. Pages
-    health = health_summaries()
+    manifest = Path(a.erddap_status).with_name("manifest.json") if a.erddap_status else None
+    health = health_summaries(dac_last=dac_last_times(manifest, [f for fs in cands.values() for f in fs]))
     print("\n== Pages ==")
     annotate_out_now(index, data_dir)
     (ROOT / "deployments").mkdir(exist_ok=True)
