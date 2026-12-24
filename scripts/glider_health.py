@@ -419,8 +419,12 @@ def _cls(days):
 
 
 def _ago(t, now):
+    """'14 h ago (Dec 24 06:12 UTC)': the age is worked out when the site is built, so the time
+    stamp lets a reader check it on a page that is a few hours old."""
     h = (now - t) / 3600
-    return f"{h:.0f} h ago" if h < 48 else f"{h / 24:.1f} days ago"
+    age = f"{h:.0f} h ago" if h < 48 else f"{h / 24:.1f} days ago"
+    stamp = dt.datetime.fromtimestamp(t, dt.timezone.utc)
+    return f"{age} ({stamp:%b} {stamp.day} {stamp:%H:%M} UTC)"
 
 
 def status_line(s, now=None, link="../realtime.qmd#glider-health"):
@@ -491,7 +495,7 @@ def health_section(summaries, now=None):
 HEALTH_HTML = """```{=html}
 <div class="table-responsive">
 <table class="table table-sm hb-table" id="hbTable">
-<thead><tr><th>Glider</th><th>Last report</th><th title="Along the surfacing GPS positions">Last 24 h</th>
+<thead><tr><th>Glider</th><th title="Time of the newest data in the glider files copied to the active-gliders folder (glider clock, UTC). The age is worked out when the site is built.">Last report</th><th title="Along the surfacing GPS positions">Last 24 h</th>
 <th>Battery</th><th title="Charge used reaches the recovery reserve at the last 72 h rate">Reserve reached</th>
 <th>Camera full</th><th>Echosounder</th><th>Instruments</th><th>Hull</th><th>Ends first</th></tr></thead>
 <tbody>
