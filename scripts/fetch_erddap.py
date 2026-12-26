@@ -4,7 +4,7 @@ fetch_erddap.py - Download glider deployments from the IOOS Glider DAC ERDDAP an
 into the same 5 m depth x profile NetCDF layout as the local L3 (PyGlider) files, so the site
 build treats them exactly like local files.
 
-    python scripts/fetch_erddap.py "C:\\Claude_work\\PROJECTS\\Glider L-3 ncfiles"
+    python scripts/fetch_erddap.py "C:\\path\\to\\glider nc files"
 
 Rules
   * Only datasets from the institutions in erddap.json (the older "Antarctic Ecosystem Research

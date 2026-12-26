@@ -17,7 +17,7 @@ only make sense as MB.
 
     python scripts/solocam_tbd.py "C:\\gliders\\amlr08-20261119\\from-glider" amlr08-20261119
 
---all: every deployment folder under the active-gliders folder set in gliders.json (see
+--all: every deployment folder under the active-gliders folder set in gliders.local.json (see
 active_gliders.py): one folder per deployment, named as on the site, holding everything the glider
 sends. Optional settings per deployment go in gliders.json under "camera":
     {"camera": {"chovy-20261203": {"disk_gb": 2000, "free_units": "mbytes"}}}
@@ -292,8 +292,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("folder", nargs="?", help="folder with the deployment's .tbd/.tcd files (searched recursively)")
     ap.add_argument("deployment", nargs="?", help="deployment name as on the site, e.g. amlr08-20261119")
-    ap.add_argument("--all", action="store_true", help="every deployment folder in the active-gliders folder (gliders.json)")
-    ap.add_argument("--root", help="active-gliders folder (default: \"active_folder\" in gliders.json)")
+    ap.add_argument("--all", action="store_true", help="every deployment folder in the active-gliders folder (gliders.local.json)")
+    ap.add_argument("--root", help="active-gliders folder (default: \"active_folder\" in gliders.local.json)")
     ap.add_argument("--cache-dir", help="folder for .cac/.ccc cache files (default: <repo>/cache; missing ones "
                                         "are downloaded from SWFSC/standard-glider-files)")
     ap.add_argument("--free-units", default=FREE_UNITS, help="units of free disk space (default: %(default)s)")

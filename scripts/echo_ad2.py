@@ -6,9 +6,9 @@ compact-echosounder .ad2 files (echo-telemetry records, ID 0x29 / DF=41) sent ho
     python scripts/echo_ad2.py AD2_FOLDER DEPLOYMENT [--out-dir echo] [--track-csv FILE]
     python scripts/echo_ad2.py --all          # every deployment folder in the active-gliders folder
 
-    python scripts/echo_ad2.py "C:\\Claude_work\\PROJECTS\\AMLR26-27_ad2_files\\amlr08" amlr08-20261119
+    python scripts/echo_ad2.py "C:\\path\\to\\Active gliders\\amlr08-20261119" amlr08-20261119
 
---all: every deployment folder under the active-gliders folder set in gliders.json (see
+--all: every deployment folder under the active-gliders folder set in gliders.local.json (see
 active_gliders.py): one folder per deployment, named as on the site, holding everything the glider
 sends. A deployment whose folder has no .ad2 files (no echosounder) is reported and skipped.
 
@@ -444,8 +444,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("ad2_dir", nargs="?", help="folder with the deployment's .ad2 files (searched recursively)")
     ap.add_argument("deployment", nargs="?", help="deployment name as on the site, e.g. amlr08-20261119")
-    ap.add_argument("--all", action="store_true", help="every deployment folder in the active-gliders folder (gliders.json)")
-    ap.add_argument("--root", help="active-gliders folder (default: \"active_folder\" in gliders.json)")
+    ap.add_argument("--all", action="store_true", help="every deployment folder in the active-gliders folder (gliders.local.json)")
+    ap.add_argument("--root", help="active-gliders folder (default: \"active_folder\" in gliders.local.json)")
     ap.add_argument("--out-dir", default=str(ROOT / "echo"), help="default: <repo>/echo")
     ap.add_argument("--force", action="store_true", help="write even if the result has fewer profiles or memory reports than before")
     ap.add_argument("--track-csv", help="CSV with time,latitude,longitude instead of ERDDAP")

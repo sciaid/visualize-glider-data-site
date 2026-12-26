@@ -25,7 +25,8 @@ GitHub builds and publishes the site automatically every time you push to `main`
 | `viewer/index.html`, `viewer/plotly.min.js` | shared 3D curtain viewer (generated) |
 | `viewer/data/*.json` | one data file per deployment (generated) |
 | `scripts/` | Python that generates the files above from the NetCDF files |
-| `gliders.json` | where the files coming off active gliders are (one folder per deployment; see below) |
+| `gliders.json` | shared settings for active gliders (battery capacities, per-deployment options) |
+| `gliders.local.json` | **not committed**: this computer's active-gliders folder (see below) |
 | `echo/*_echo.nc` | echosounder layer per deployment (from `scripts/echo_ad2.py`) |
 | `health/*_health.nc` | glider health per deployment (from `scripts/glider_health.py`), shown on the real-time page |
 | `camera/*_camera.nc`, `cache/` | camera (SoloCam) status per deployment (from `scripts/solocam_tbd.py`) |
@@ -45,7 +46,7 @@ On the computer with the NetCDF files (Python 3 needed):
 
 ```
 pip install -r requirements.txt
-python scripts/build_site.py "C:\Claude_work\PROJECTS\Glider L-3 ncfiles"
+python scripts/build_site.py "C:\path\to\glider nc files"
 ```
 
 Then commit and push (or open a pull request). The site rebuilds itself.
@@ -84,9 +85,9 @@ Glider DAC ERDDAP, builds their pages and publishes the site. Nothing needs to r
 layout as the local L3 files, into `<folder>\ERDDAP\`:
 
 ```
-python scripts/fetch_erddap.py "C:\Claude_work\PROJECTS\Glider L-3 ncfiles" --dry-run   # see the plan
-python scripts/fetch_erddap.py "C:\Claude_work\PROJECTS\Glider L-3 ncfiles"
-python scripts/build_site.py  "C:\Claude_work\PROJECTS\Glider L-3 ncfiles"
+python scripts/fetch_erddap.py "C:\path\to\glider nc files" --dry-run   # see the plan
+python scripts/fetch_erddap.py "C:\path\to\glider nc files"
+python scripts/build_site.py  "C:\path\to\glider nc files"
 ```
 
 - Only datasets from *NOAA National Marine Fisheries Service Southwest Fisheries Science Center*
@@ -105,13 +106,23 @@ skipped by the build with a note.
 ### Files from active gliders
 
 Everything a glider sends goes in one folder per deployment, named exactly as on the site
-(glider-YYYYMMDD), under the folder set in `gliders.json`:
+(glider-YYYYMMDD), under one active-gliders folder:
 
 ```
-C:\Claude_work\PROJECTS\Active gliders\
+C:\path\to\Active gliders\
     amlr06-20261121\    .sbd/.tbd/.scd/.tcd, .ad2, .nlg, sys.log, ... (subfolders are fine)
     chovy-20261203\
 ```
+
+Where that folder is goes in `gliders.local.json` in the repository folder. Git ignores that file,
+so folder names on your computer never reach the public repository:
+
+```
+{"active_folder": "C:\\path\\to\\Active gliders"}
+```
+
+(doubled backslashes). Each computer that runs the scripts needs its own copy. Shared settings stay
+in `gliders.json`; a key in `gliders.local.json` overrides the same key there.
 
 `echo_ad2.py --all` and `solocam_tbd.py --all` process every such folder; a new deployment needs
 only a new folder. When a glider is recovered, move its folder out (e.g. to `Recovered gliders`); its

@@ -4,7 +4,7 @@ build_site.py - Rebuild the data behind the website from the glider NetCDF files
 
 Run this on the computer that has the .nc files, then commit and push:
 
-    python scripts/build_site.py "C:\\Claude_work\\PROJECTS\\Glider L-3 ncfiles"
+    python scripts/build_site.py "C:\\path\\to\\glider nc files"
 
 Several folders can be given (for example one per region). Folders are searched
 recursively for *.nc files.
