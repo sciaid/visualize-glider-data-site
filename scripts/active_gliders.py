@@ -52,7 +52,7 @@ def deployments(folder=None, config=None):
     root = Path(setting)
     if not setting or not root.is_dir():
         raise SystemExit(
-            f"active-gliders folder not found: '{root}'.\nCreate {LOCAL_CONFIG.name} in the repository folder "
+            (f"active-gliders folder not found: '{root}'.\n" if setting else "active-gliders folder not set.\n") + f"Create {LOCAL_CONFIG.name} in the repository folder "
             f"({ROOT}) containing\n"
             '    {"active_folder": "C:\\\\path\\\\to\\\\Active gliders"}\n'
             "(doubled backslashes), or pass --root. That file stays on this computer (not committed).")
