@@ -63,8 +63,8 @@ FLIGHT = {   # sensor -> (variable in the health file, long name)
     "m_leakdetect_voltage_science": ("leak_science", "Leak detect voltage (science bay)"),
     "m_gps_lat": ("gps_lat", "GPS latitude"),
     "m_gps_lon": ("gps_lon", "GPS longitude"),
-    "m_water_vx": ("water_vx", "Depth-averaged current, eastward (glider-measured, per dive segment)"),
-    "m_water_vy": ("water_vy", "Depth-averaged current, northward (glider-measured, per dive segment)"),
+    "m_water_vx": ("water_vx", "Depth-averaged current, eastward relative to magnetic north (glider-measured, per dive segment, as sent)"),
+    "m_water_vy": ("water_vy", "Depth-averaged current, northward relative to magnetic north (glider-measured, per dive segment, as sent)"),
 }
 # instrument: (label, c_*_on flag, science-variable prefixes whose arrival counts as data)
 INSTRUMENTS = {

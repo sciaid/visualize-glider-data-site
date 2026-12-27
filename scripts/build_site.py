@@ -45,6 +45,7 @@ sys.path.insert(0, str(HERE))
 
 import glider_curtain  # noqa: E402
 import glider_health   # noqa: E402
+import tides_cats      # noqa: E402
 import glider_tracks   # noqa: E402
 
 BATHY_KEYS = ("gebco", "etopo", "bathy")
@@ -528,6 +529,24 @@ def health_summaries(max_age_days=None, dac_last=None):
     return out
 
 
+def tides_block(index):
+    """The "Tides and currents" part of realtime.qmd: tides/ files of gliders out now, "" if none."""
+    out_now = [e["name"] for e in index if e.get("outNow")]
+    try:
+        html = tides_cats.section([p for p in (ROOT / "tides" / f"{n}_tides.nc" for n in out_now) if p.exists()])
+    except Exception as exc:                                    # a bad tides file must not stop the build
+        print(f"  tides: skipped ({exc})")
+        return ""
+    return "" if not html else f"""## Tides and currents (Antarctic gliders) {{#tides-and-currents}}
+
+Predicted tide at each glider and the current the glider measured on every dive. Click *Measured minus
+tide* in the legend to see what is left once the tide is taken out. See
+[Methods](methods.qmd#tides-and-currents).
+
+{html}
+"""
+
+
 def write_realtime(index, data_dir, health=None):
     """realtime.qmd: deployments shown from real-time data, with latest position and data age, and
     the map of gliders out now with forecast and observed currents (realtime_map/, data from
@@ -588,6 +607,7 @@ See [Methods](methods.qmd#ocean-currents-on-the-real-time-map) for the sources.
 <iframe src="realtime_map/index.html" title="Map of gliders out now with ocean currents"
         style="width:100%; height:78vh; border:1px solid #e2e0db; border-radius:6px;"></iframe>
 
+{tides_block(index)}
 ## Out now: real-time datasets
 
 {body}

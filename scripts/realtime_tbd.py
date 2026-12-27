@@ -26,12 +26,13 @@ Processing (raw values, no corrections):
                in time
   profiles     as esdglider: findProfiles (profiles_esd.py) on m_depth on the merged flight +
                science time base; samples between profiles are left out
-  depth-averaged current   m_water_vx/m_water_vy, the value in effect during each profile
+  depth-averaged current   m_water_vx/m_water_vy, the value in effect during each profile, turned from
+               magnetic to true north (true_north.py)
 
 build_site.py uses this grid for a real-time deployment when its data are newer than the ERDDAP
 real-time grid; delayed-mode data always replace both.
 
-Requirements: pip install dbdreader gsw numpy netCDF4
+Requirements: pip install dbdreader gsw numpy netCDF4 pygeomag
 """
 from __future__ import annotations
 
@@ -46,7 +47,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from solocam_tbd import CACHE_DIR, Skip, good_times, deployment_start, ensure_cache, sci_files  # noqa: E402
 import fetch_erddap  # noqa: E402
-from profiles_esd import esd_profile_index  # noqa: E402
+from profiles_esd import esd_profile_index
+from true_north import to_true  # noqa: E402
 
 try:
     import netCDF4
@@ -175,7 +177,7 @@ def build_one(folder, deployment, out_dir=OUT_DIR, cache_dir=None):
         cols["potential_density"] = 1000 + gsw.sigma0(sa, ct)
         cols["potential_temperature"] = gsw.pt0_from_t(cols["salinity"], cols["temperature"], pr)
     if u is not None:
-        cols["u"] = step_interp(tp, *u); cols["v"] = step_interp(tp, *v)
+        cols["u"], cols["v"] = to_true(step_interp(tp, *u), step_interp(tp, *v), lat, lon, tp)
 
     # reuse fetch_erddap's gridding: write the samples like a DAC download, grid, write
     variables = [n for n in fetch_erddap.SAMPLE_VARS if n in cols]

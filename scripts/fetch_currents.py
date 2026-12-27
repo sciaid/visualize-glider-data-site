@@ -43,6 +43,7 @@ import netCDF4
 
 import fetch_satellite as sat
 import fetch_spray
+from true_north import to_true
 
 MODEL_DATASET = "cmems_mod_glo_phy-cur_anfc_0.083deg_P1D-m"      # daily mean uo, vo on depth levels
 MODEL_NAME = "Copernicus Marine global analysis and forecast (1/12°, daily means)"
@@ -111,16 +112,20 @@ def glider_dac(ds, now):
 
 
 REPO = Path(__file__).resolve().parent.parent
-SBD_SOURCE = "m_water_vx/m_water_vy from each glider's .sbd files"
+SBD_SOURCE = "m_water_vx/m_water_vy from each glider's .sbd files, turned to true north"
 ERDDAP_SOURCE = "u and v from each real-time dataset on the IOOS Glider DAC"
 
 
-def sbd_dac(health_path, now):
-    """Glider-measured depth-averaged currents from the glider's own .sbd files (m_water_vx/vy, saved
-    in health/<deployment>_health.nc by glider_health.py), in the same form as glider_dac. The glider
-    computes them at each surfacing for the dive segment just finished; each value is placed at the
-    middle (in time and position) of that segment, between the last GPS fix before the dive and the
-    first fix after it. One value per surfacing (the last one computed there)."""
+MAX_SEGMENT_H = 12
+
+
+def sbd_segments(health_path):
+    """Dive segments with the current the glider measured in each, from health/<deployment>_health.nc:
+    dict of arrays t0, t1 (epoch s: last GPS fix before the dive, first fix after it), lat0, lon0,
+    lat1, lon1, u, v (cm/s, relative to TRUE north; the glider's own values are relative to magnetic
+    north, see true_north.py), or a string saying why there are none (None: no such file/variables).
+    One value per surfacing (the last one computed there). Segments longer than MAX_SEGMENT_H are left
+    out: surfacings are missing from the files there, and the current belongs to the last dive only."""
     if not Path(health_path).exists():
         return None
     with netCDF4.Dataset(health_path) as ds:
@@ -135,13 +140,13 @@ def sbd_dac(health_path, now):
         else:
             tg = gla = glo = np.array([])
     if tu.size != tv.size or not np.allclose(tu, tv):
-        return {"status": "missing", "reason": "m_water_vx and m_water_vy do not line up", "source": SBD_SOURCE}
+        return "m_water_vx and m_water_vy do not line up"
     ok = np.isfinite(tu) & np.isfinite(u) & np.isfinite(v) & (np.hypot(u, v) < 150)
     tu, u, v = tu[ok], u[ok], v[ok]
     g = np.isfinite(tg) & np.isfinite(gla) & np.isfinite(glo) & (np.abs(gla) <= 90) & (np.abs(glo) <= 180)
     tg, gla, glo = tg[g], gla[g], glo[g]
     if not tu.size or tg.size < 2:
-        return {"status": "missing", "reason": "no m_water_vx/vy or GPS fixes in the .sbd files", "source": SBD_SOURCE}
+        return "no m_water_vx/vy or GPS fixes in the .sbd files"
     # surfacings: GPS fixes less than 30 min apart; first fix = arrival, last fix = departure
     grp = np.r_[0, np.cumsum(np.diff(tg) > 1800)]
     first = np.array([np.where(grp == k)[0][0] for k in range(grp[-1] + 1)])
@@ -152,13 +157,35 @@ def sbd_dac(health_path, now):
         if k < 1:
             continue                                                    # no dive before it on record
         a, b = last[k - 1], first[k]                                    # leave previous / arrive here
-        rows[k] = (0.5 * (tg[a] + tg[b]), 0.5 * (gla[a] + gla[b]), 0.5 * (glo[a] + glo[b]), uu, vv)
+        if tg[b] - tg[a] > MAX_SEGMENT_H * 3600:
+            continue                                                    # surfacings missing in between
+        rows[k] = (tg[a], tg[b], gla[a], glo[a], gla[b], glo[b], uu, vv)
     if not rows:
-        return {"status": "missing", "reason": "no dive segment with a current value", "source": SBD_SOURCE}
-    tt, lat, lon, u, v = (np.array(x) for x in zip(*[rows[k] for k in sorted(rows)]))
+        return "no dive segment with a current value"
+    out = dict(zip(("t0", "t1", "lat0", "lon0", "lat1", "lon1", "u", "v"),
+                   (np.array(x) for x in zip(*[rows[k] for k in sorted(rows)]))))
+    out["u_raw"], out["v_raw"] = out["u"], out["v"]
+    out["u"], out["v"] = to_true(out["u"], out["v"], 0.5 * (out["lat0"] + out["lat1"]),
+                                 0.5 * (out["lon0"] + out["lon1"]), out["t0"])
+    return out
+
+
+def sbd_dac(health_path, now):
+    """Glider-measured depth-averaged currents from the glider's own .sbd files (m_water_vx/vy, saved
+    in health/<deployment>_health.nc by glider_health.py), in the same form as glider_dac. The glider
+    computes them at each surfacing for the dive segment just finished; each value is placed at the
+    middle (in time and position) of that segment, between the last GPS fix before the dive and the
+    first fix after it, and turned to true north."""
+    seg = sbd_segments(health_path)
+    if seg is None:
+        return None
+    if isinstance(seg, str):
+        return {"status": "missing", "reason": seg, "source": SBD_SOURCE}
+    tt, lat, lon = (0.5 * (seg[a] + seg[b]) for a, b in (("t0", "t1"), ("lat0", "lat1"), ("lon0", "lon1")))
+    u, v, ur, vr = seg["u"], seg["v"], seg["u_raw"], seg["v_raw"]
     out = {"positions": "segment midpoint between GPS fixes", "n": int(u.size), "source": SBD_SOURCE}
-    if np.mean(u == v) > 0.9:
-        out.update(status="suspect", reason=f"u equals v in {np.mean(u == v):.0%} of segments")
+    if np.mean(ur == vr) > 0.9:
+        out.update(status="suspect", reason=f"u equals v in {np.mean(ur == vr):.0%} of segments")
     elif np.percentile(np.hypot(u, v), 95) < 1:
         out.update(status="suspect", reason="every value is below 1 cm/s")
     else:
