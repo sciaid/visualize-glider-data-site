@@ -23,6 +23,8 @@ GitHub builds and publishes the site automatically every time you push to `main`
 | `_quarto.yml` | site settings and navigation bar |
 | `map/index.html` | overview map (generated) |
 | `viewer/index.html`, `viewer/plotly.min.js` | shared 3D curtain viewer (generated) |
+| `viewer/plotly-basic.min.js` | small plotly.js 4.1.1 bundle (MIT) for the line plots on the real-time page |
+| `scripts/compact_data.py` | site build only: stores the curtain data as 16-bit steps to make downloads smaller |
 | `viewer/data/*.json` | one data file per deployment (generated) |
 | `scripts/` | Python that generates the files above from the NetCDF files |
 | `gliders.json` | shared settings for active gliders (battery capacities, per-deployment options) |

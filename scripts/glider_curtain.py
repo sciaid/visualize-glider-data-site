@@ -1013,7 +1013,15 @@ __PLOTLY__
       fetch(`data/${encodeURIComponent(name)}.sat.json`).then(r => r.ok ? r.json() : null).catch(() => null)]);
   }
   const CMAPS = __CMAPS__;
-  const f32 = b64 => { const s = atob(b64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); };
+  const buf = b64 => { const s = atob(b64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; };
+  // arrays are base64 float32, or 16-bit steps written by compact_data.py (values outside the range listed in i, v)
+  const f32 = p => {
+    if (typeof p === 'string') return new Float32Array(buf(p));
+    const n = new Uint16Array(buf(p.q)), a = new Float32Array(n.length);
+    for (let i = 0; i < n.length; i++) a[i] = n[i] === 65535 ? NaN : p.lo + p.step * n[i];
+    const ix = new Uint32Array(buf(p.i)), v = new Float32Array(buf(p.v));
+    for (let i = 0; i < ix.length; i++) a[ix[i]] = v[i];
+    return a; };
   // km east/north: the data files use 111.32 cos(lat) and 110.57 km per degree; rescaled here to the
   // WGS84 lengths at the deployment's mean latitude (up to 0.8 % longer north-south near 63°S).
   const [KX, KY] = (() => { const la = D.lat.reduce((a, b) => a + b, 0) / D.lat.length * Math.PI / 180, c = Math.cos;
@@ -1063,7 +1071,7 @@ __PLOTLY__
   const zBottom = () => -(B && st.bathy && !st.clip ? Math.max(dataMax(), B.maxDepth) : dataMax()) * 1.02;
   const zTop = () => (B && st.bathy && !st.clip && B.maxLand > 0) ? B.maxLand * LAND_SCALE * 1.05 : 0;
   const A = D.aux || {};
-  const SIG = A.sigma ? f32(A.sigma) : null, TH = A.theta ? f32(A.theta) : null, SAL = A.sal ? f32(A.sal) : null;
+  const SIG = A.sigma ? f32(A.sigma) : null, TH = A.theta ? f32(A.theta) : null, SAL = !A.sal ? null : A.sal.same ? D.vars.find(v => v.name === A.sal.same).arr : f32(A.sal);
   const SUN = A.sun || null, CHLMAX = A.chlmax || null;
   // Mixed-layer depth: several definitions (aux.mlds); data built before that carry one (aux.mld).
   const MS = A.mlds || (A.mld ? { ref: 10, source: 'grid', methods: [{ key: 'dsig', label: 'Δσθ = 0.03 kg m⁻³',

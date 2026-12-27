@@ -239,7 +239,7 @@ HTML = """```{=html}
 <style>
   .td-bar { margin:4px 0 6px; font-size:.95em; } .td-bar select { margin:0 12px 0 4px; }
 </style>
-<script>window.Plotly || document.write('<script src="viewer/plotly.min.js"><\\/script>');</script>
+<script>window.Plotly || document.write('<script src="viewer/plotly-basic.min.js"><\\/script>');</script>
 <script>
 (function () {
   const D = __DATA__, sel = document.getElementById('tdSel');
