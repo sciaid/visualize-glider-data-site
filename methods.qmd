@@ -156,9 +156,11 @@ dates assume the recent flight and sampling plan continues.
   `f_coulomb_battery_capacity`), which is not in the `.sbd` files. The coulomb counter, not the
   voltage, is used because lithium primary packs keep a nearly flat voltage until close to empty.
   **Reserve reached**: when charge used reaches capacity × (1 − 15%) at the least-squares rate of
-  the last 72 h, counted from the last report.
+  the last 72 h, counted from the last report. When the glider resets, the counter can restart from
+  an older saved value and lose some charge that was used (3.6 Ah on amlr06 on 25 December 2026).
+  The rate and the reserve date add that charge back; the % is left as the glider reports it.
 - **Camera** and **echosounder** storage: as in the sections below; ✓ when images or memory used
-  have grown over the last 12 h of reports.
+  have grown over the last 12 h of reports. A camera that is switched off gets no "full" date.
 - **Instruments**: an instrument counts as used on a deployment once its `c_<instrument>_on`
   flag has been ≥ 0 (−1 is off). ✓ when it was switched on in the last 24 h and its data in the
   `.tbd` files are no more than 24 h older than the last report; ⚠ when it has been switched off for
@@ -476,7 +478,7 @@ the site switches to the delayed-mode data automatically.
 ## Data status
 
 The badges at the top of the home and Real-time pages are written by each site build: when the
-build ran, the newest glider data on the Glider DAC (green when less than a day old, yellow
+build ran, the newest glider data on the Glider DAC or from a glider's own files (green when less than a day old, yellow
 when less than 3 days, grey when older), and the newest day of satellite SST and chlorophyll on
 the site. A "problems" badge and a line under them appear when the Glider DAC could not be
 reached, a dataset could not be updated, or MUR SST was not available. Times are US Pacific.

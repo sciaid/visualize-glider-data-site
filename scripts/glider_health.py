@@ -201,6 +201,18 @@ def _slope_per_day(t, v):
     return float(np.polyfit(days, v[w], 1)[0]), (t[w[-1]] - t[w[0]]) / 3600
 
 
+RESET_AH = 0.05          # a fall in the coulomb counter larger than this = it lost charge at a reset
+
+
+def undo_resets(a):
+    """Charge used with counter resets undone: (series, Ah lost). m_coulomb_amphr_total can only go up;
+    after a reset of the glider it restarts from its last saved value, a little lower (3.6 Ah on
+    amlr06, 2026-12-25). The charge in between was used but is no longer counted."""
+    d = np.diff(a)
+    lost = np.where(d < -RESET_AH, -d, 0.0)
+    return a + np.r_[0.0, np.cumsum(lost)], float(lost.sum())
+
+
 def _haversine_km(la1, lo1, la2, lo2):
     la1, lo1, la2, lo2 = map(np.radians, (la1, lo1, la2, lo2))
     a = np.sin((la2 - la1) / 2) ** 2 + np.cos(la1) * np.cos(la2) * np.sin((lo2 - lo1) / 2) ** 2
@@ -324,13 +336,16 @@ def summarize(name, health_dir=HEALTH_DIR, camera_dir=CAMERA_DIR, echo_dir=ECHO_
         t, a = S["amphr_total"]
         b = {"used": round(float(a[-1]), 1), "reservePct": reserve,
              "t": [int(x) for x in t], "ah": [round(float(x), 2) for x in a]}
-        rate, _ = _slope_per_day(t, a)
+        full, lost = undo_resets(a)                       # rate and reserve date: with resets undone
+        rate, _ = _slope_per_day(t, full)
         if rate is not None:
             b["ahPerDay"] = round(rate, 2)
+        if lost:
+            b["lostAh"] = round(lost, 1)
         if cap:
             b["capacity"] = float(cap); b["pct"] = round(100 * (1 - a[-1] / cap), 1)
             if rate and rate > 0:
-                left = (cap * (1 - reserve / 100) - a[-1]) / rate
+                left = (cap * (1 - reserve / 100) - full[-1]) / rate
                 b["daysToReserve"] = round(float(left), 1); b["reserveTime"] = int(t[-1] + left * 86400)
         if "voltage" in S:
             b["voltage"] = round(float(S["voltage"][1][-1]), 2)
@@ -375,6 +390,10 @@ def summarize(name, health_dir=HEALTH_DIR, camera_dir=CAMERA_DIR, echo_dir=ECHO_
             item.update(status="ok" if age <= SENSOR_H else "stale", lastData=int(data), ageH=round(age))
         sensors.append(item)
     out["sensors"] = sensors
+    # a camera that is switched off is not filling its disk: keep its numbers, drop the date
+    if cam and any(x["key"] == "solocam" and x["status"] == "off" for x in sensors):
+        cam["off"] = True
+        cam.pop("fullTime", None); cam.pop("daysLeft", None)
     # which limit comes first
     limits = []
     if out.get("battery", {}).get("reserveTime"):
@@ -400,6 +419,8 @@ def text_lines(s):
         L.append(f"battery: {b.get('pct', '?')}% remaining ({b['used']} Ah used)"
                  + (f", {b['reservePct']:g}% reserve ~{_d(b['reserveTime'])}" if "reserveTime" in b else ""))
     c = s.get("camera")
+    if c and c.get("off"):
+        L.append(f"camera: switched off, {c.get('free', '?')} GB free")
     if c and c.get("fullTime"):
         L.append(f"camera: {c.get('free', '?')} GB free, full ~{_d(c['fullTime'])}")
     e = s.get("echo")
@@ -470,6 +491,8 @@ def health_section(summaries, now=None):
         if c and c.get("fullTime"):
             st = "" if c.get("imgRecentH") is None else (" ✓" if c.get("imgRecent", 0) > 0 else ' <span class="hb-red">⚠ no new images</span>')
             cells.append(f'<td class="{_cls(c.get("daysLeft"))}" data-sort="{c["fullTime"]}">{_d(c["fullTime"])}{st}</td>')
+        elif c and c.get("off"):
+            cells.append(f'<td class="hb-muted">off, {c.get("free", 0):.0f} GB free</td>')
         else:
             cells.append("<td>—</td>")
         if e:
@@ -528,7 +551,8 @@ __ROWS__
       `${s.label} ` + ({ ok: '✓', stale: `<span class="hb-red">⚠ no data for ${s.ageH} h</span>`,
         off: `<span class="hb-red">⚠ switched off since ${fmt(s.since)}</span>`, nodata: '<span class="hb-red">⚠ on, but no data received</span>',
         on: `on (${s.note})` })[s.status]).join(' · ');
-    if (d.battery && d.battery.voltage != null) html += `<br>Battery ${d.battery.voltage} V` + (d.battery.ahPerDay != null ? `, using ${d.battery.ahPerDay} Ah/day (last 72 h)` : '');
+    if (d.battery && d.battery.voltage != null) html += `<br>Battery ${d.battery.voltage} V` + (d.battery.ahPerDay != null ? `, using ${d.battery.ahPerDay} Ah/day (last 72 h)` : '') +
+      (d.battery.lostAh ? `; the glider's counter lost ${d.battery.lostAh} Ah at resets, included in the reserve date but not in the %` : '');
     if (d.hull && d.hull.vacuum != null) html += `<br>Hull vacuum ${d.hull.vacuum} inHg (${d.hull.vacuumChange >= 0 ? '+' : ''}${d.hull.vacuumChange} in 72 h)` +
       (d.hull.leakMin != null ? `, lowest leak-detect ${d.hull.leakMin} V (warning below 2.0 V)` : '');
     if (d.camera && d.camera.imgPerDay != null) html += `<br>Camera about ${d.camera.imgPerDay.toLocaleString()} images/day, ${d.camera.usePerDay} GB/day`;
