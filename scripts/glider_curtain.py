@@ -286,6 +286,11 @@ def samples_block(ds, idx, t, lat0, lon0, kx, var_names):
     keep = (prof >= 0) & np.isfinite(st) & np.isfinite(sd)
     if not keep.any():
         return None
+    # each sample once: some real-time files hold them two or three times (same time, depth and values)
+    rows = np.where(keep)[0]
+    cols = [st, sd] + [_f(ds[f"sample_{n}"]) for n in var_names if f"sample_{n}" in ds.variables]
+    _, first = np.unique(np.nan_to_num(np.column_stack([c[rows] for c in cols]), nan=-9999.0), axis=0, return_index=True)
+    keep = np.zeros(prof.size, bool); keep[rows[first]] = True
     prof, st, sd, sla, slo = prof[keep], st[keep], sd[keep], sla[keep], slo[keep]
     # position: the sample's own, else its profile's
     lat_p, lon_p = _f(ds["latitude"])[idx][prof], _f(ds["longitude"])[idx][prof]
@@ -987,7 +992,8 @@ __PLOTLY__
     document.getElementById('title').textContent = 'Loading…';
     const idx = await fetch('data/index.json').then(r => r.json());
     const want = new URLSearchParams(location.search).get('d');
-    const name = idx.some(e => e.name === want) ? want : idx[0].name;
+    const newest = idx.reduce((a, b) => (b.end > a.end ? b : a));       // no ?d=: the most recent data
+    const name = idx.some(e => e.name === want) ? want : newest.name;
     const sel = document.getElementById('dep');
     const groups = {};
     idx.forEach(e => (groups[e.region || ''] = groups[e.region || ''] || []).push(e));
@@ -1002,8 +1008,9 @@ __PLOTLY__
     sel.onchange = () => { params.set('d', sel.value); if (window.__curVar) params.set('v', window.__curVar()); location.search = '?' + params.toString(); };
     if (topLevel || params.get('picker') === '1') document.getElementById('depRow').style.display = '';
     if (topLevel) document.getElementById('backLink').style.display = '';   // full-screen: way back to the site
-    D = await fetch(`data/${encodeURIComponent(name)}.json`).then(r => r.json());
-    SATM = await fetch(`data/${encodeURIComponent(name)}.sat.json`).then(r => r.ok ? r.json() : null).catch(() => null);
+    [D, SATM] = await Promise.all([
+      fetch(`data/${encodeURIComponent(name)}.json`).then(r => r.json()),
+      fetch(`data/${encodeURIComponent(name)}.sat.json`).then(r => r.ok ? r.json() : null).catch(() => null)]);
   }
   const CMAPS = __CMAPS__;
   const f32 = b64 => { const s = atob(b64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); };
@@ -1269,6 +1276,9 @@ __PLOTLY__
   let lastCols = null, pts3 = null, pts2 = null;
   // The layer a variable lives on: the CTD grid, or the echosounder's own profiles.
   const layerOf = v => v.echo ? { n: E.np, nd: E.nd, X: E.X, Y: E.Y, depth: E.depth } : { n: NP, nd: ND, X, Y, depth: D.depth };
+  let later = 0, bound = false, tsKey = null;
+  const tsNow = () => { const b = st.tsBy !== 'depth' ? D.vars[+st.tsBy] : null;      // what the T-S plot depends on
+    return JSON.stringify([st.i0, st.i1, st.tsBy, b && [b.cmap, b.log, b.cmin, b.cmax]]); };
   function draw(keepCamera) {
     const v = cur(), cols = windowGrid(), L = layerOf(v), style = sty(v);
     styleEl.value = style;
@@ -1304,13 +1314,13 @@ __PLOTLY__
     };
     let main3d = surf; pts3 = null;
     if (style === 'points' && S && !v.echo && S.v[st.v]) {   // one marker per transmitted sample
-      const px = [], py = [], pz = [], pc = [], vals = S.v[st.v];
+      const vals = S.v[st.v];
       pts3 = [];
       for (let q = 0; q < S.n; q++) {
-        const i = S.p[q]; if (i < st.i0 || i > st.i1) continue;
-        const c = tr(v, vals[q]); if (!Number.isFinite(c)) continue;
-        px.push(S.x[q]); py.push(S.y[q]); pz.push(-S.d[q]); pc.push(c); pts3.push(q);
+        const i = S.p[q]; if (i >= st.i0 && i <= st.i1 && Number.isFinite(tr(v, vals[q]))) pts3.push(q);
       }
+      const px = Float32Array.from(pts3, q => S.x[q]), py = Float32Array.from(pts3, q => S.y[q]),
+            pz = Float32Array.from(pts3, q => -S.d[q]), pc = Float32Array.from(pts3, q => tr(v, vals[q]));
       main3d = { type: 'scatter3d', mode: 'markers', x: px, y: py, z: pz, hoverinfo: 'none',
         marker: { size: 2.2, color: pc, colorscale: colorscale(v), cmin, cmax, opacity: 1, line: { width: 0 },
                   colorbar: surf.colorbar, showscale: true } };
@@ -1386,7 +1396,12 @@ __PLOTLY__
       },
     };
     Plotly.react(gd, traces, layout, { responsive: true, displaylogo: false });
-    draw2d(v, cmin, cmax, cbTitle);
+    // the section and T-S plot follow in later steps, so the page can respond in between
+    clearTimeout(later);
+    later = setTimeout(() => {
+      draw2d(v, cmin, cmax, cbTitle);
+      later = setTimeout(() => { if (tsKey !== tsNow()) drawTS(); if (!bound) { bound = true; bind(); } }, 0);
+    }, 0);
   }
 
   function niceDepths() { const m = -zBottom(), s = m > 4000 ? 1000 : m > 1500 ? 500 : m > 600 ? 200 : m > 250 ? 100 : 50, out = []; for (let d = 0; d <= m; d += s) out.push(d); return out; }
@@ -1434,12 +1449,11 @@ __PLOTLY__
     } else if (v.echo) {
       // heatmap already built
     } else if (style === 'points' && S && S.v[st.v]) {   // transmitted samples
-      const px = [], py = [], pc = [], vals = S.v[st.v];
+      const vals = S.v[st.v];
       pts2 = [];
-      for (let q = 0; q < S.n; q++) {
-        const c = tr(v, vals[q]); if (!Number.isFinite(c)) continue;
-        px.push(new Date(sTime(q) * 1000).toISOString()); py.push(S.d[q]); pc.push(c); pts2.push(q);
-      }
+      for (let q = 0; q < S.n; q++) if (Number.isFinite(tr(v, vals[q]))) pts2.push(q);
+      const px = Float64Array.from(pts2, q => sTime(q) * 1000), py = Float32Array.from(pts2, q => S.d[q]),
+            pc = Float32Array.from(pts2, q => tr(v, vals[q]));
       trace = { type: 'scattergl', mode: 'markers', x: px, y: py, hoverinfo: 'none', showlegend: false,
         marker: { size: 3, color: pc, colorscale: colorscale(v), cmin, cmax, line: { width: 0 } } };
     } else if (style === 'points') {     // same bins as markers: gaps stay blank
@@ -1572,7 +1586,6 @@ __PLOTLY__
       legend: { orientation: 'h', x: 1, xanchor: 'right', y: 1.0, yanchor: 'bottom', bgcolor: 'rgba(0,0,0,0)', font: { size: 11 } },
       shapes, uirevision: 'keep2', dragmode: 'zoom',
     }, { responsive: true, displaylogo: false });
-    drawTS();
   }
 
   // ----- satellite vs glider, one value per UTC day
@@ -1614,6 +1627,7 @@ __PLOTLY__
 
   // ----- T-S diagram
   function drawTS() {
+    tsKey = tsNow();
     const el = document.getElementById('ts');
     if (!TH || !SAL || !A.ts) { el.innerHTML = '<div class="muted" style="padding:16px">No temperature/salinity for a T–S diagram.</div>'; return; }
     const T = A.ts, cols = [];
@@ -1760,7 +1774,7 @@ __PLOTLY__
     });
   }
 
-  syncControls(); labelWin(); draw(false); bind();
+  syncControls(); labelWin(); draw(false);
 })();
 </script></body></html>
 """

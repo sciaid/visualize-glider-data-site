@@ -78,8 +78,9 @@ def _get(dbd, p):
         t, v = dbd.get(p)
     t, v = np.asarray(t, float), np.asarray(v, float)
     ok = good_times(t) & np.isfinite(v)                  # impossible time stamps (damaged files) out
-    o = np.argsort(t[ok], kind="stable")
-    return t[ok][o], v[ok][o]
+    # one value per time stamp: a folder can hold the same file twice (.tbd and its compressed .tcd)
+    tu, k = np.unique(t[ok], return_index=True)
+    return tu, v[ok][k]
 
 
 def step_interp(tq, t, v):

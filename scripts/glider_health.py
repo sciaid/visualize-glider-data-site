@@ -533,7 +533,7 @@ __ROWS__
   .hb-plots { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px; }
   .hb-plots > div { height:180px; }
 </style>
-<script src="viewer/plotly.min.js"></script>
+<script>window.Plotly || document.write('<script src="viewer/plotly.min.js"><\\/script>');</script>
 <script>
 (function () {
   const D = __DATA__, box = document.getElementById('hbDetail');

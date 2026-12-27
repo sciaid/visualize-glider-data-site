@@ -66,7 +66,7 @@ toc: false
 
 **Sensors:** {sensors}
 
-{health}<iframe src="../viewer/index.html?d={name}" title="3D curtain viewer: {name}"
+{health}<iframe loading="lazy" src="../viewer/index.html?d={name}" title="3D curtain viewer: {name}"
         style="width:100%; height:86vh; border:1px solid #e2e0db; border-radius:6px;"></iframe>
 
 [Open the viewer full screen](../viewer/index.html?d={name}){{target="_blank"}} ·
