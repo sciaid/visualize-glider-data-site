@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 update_gliders.py - Everything that is built from the files the gliders send, in one run, for every
-deployment folder in the active-gliders folder (gliders.json):
+deployment folder in the active-gliders folder (gliders.local.json):
 
     python scripts/update_gliders.py
 

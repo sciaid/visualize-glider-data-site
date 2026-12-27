@@ -14,3 +14,4 @@ __pycache__/
 **/*.quarto_ipynb
 /currents/
 /.realtime-merged/
+/gliders.local.json
