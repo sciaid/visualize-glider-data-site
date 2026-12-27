@@ -317,7 +317,11 @@ surfacing: the drift between the position it predicts from its flight model and 
 it surfaces, divided by the time underwater (`m_water_vx`, `m_water_vy`). It is one value per
 dive segment, averaged over the dive's depth and time, so compare it with the models' mean down to
 the dive depth (in the glider pop-up), not with the 0–100 m mean. Being derived from the flight
-model, it carries that model's errors. The map takes these values from the glider's own `.sbd`
+model, it carries that model's errors. The glider reports it relative to **magnetic** north; the site turns it
+to true north with the World Magnetic Model (about 11° around the Antarctic Peninsula and off Southern
+California). This was checked in December 2026 on amlr06, amlr08 and chovy by comparing each change in
+the reported current with the gap between the dead-reckoned position and the GPS fix at the surface:
+the two were 11–14° apart (coherence 0.97–1.00). The map takes these values from the glider's own `.sbd`
 files (saved by `glider_health.py`) and draws one purple arrow per dive segment for the last
 7 days, at the middle of the segment in time and position: halfway between the last GPS fix before
 the dive and the first fix after it. When a glider's `.sbd` values are not available, the map uses
@@ -328,6 +332,35 @@ the Glider DAC real-time datasets of the SWFSC gliders had `u` equal to `v` in e
 is why the `.sbd` values are used first.)
 
 Arrows are drawn every 2nd model cell (about 1/6°); colour and length show speed.
+
+## Tides and currents
+
+For active gliders south of 60°S the [Real-time](realtime.qmd) page plots the predicted tide with the
+current each glider measured.
+
+**Tide model.** CATS2008_v2023, the Circum-Antarctic Tidal Simulation on a 2 km grid (Howard, Greene,
+Padman, Erofeeva and Sutterley, 2024, doi:10.15784/601772, CC BY 4.0), predicted with pyTMD (Sutterley
+et al., doi:10.21105/joss.08566), including inferred minor constituents. It is barotropic: its currents
+are averages over the whole water depth.
+
+**Matching a dive.** The glider's current is one average over a dive of several hours. The tide is
+therefore averaged the same way: every 10 minutes from the last GPS fix before the dive to the first
+fix after it, on a straight line between them. The faint line is the hourly tide, which reaches higher
+peaks than any dive average can. *Measured minus tide* is what is left: mean flow, eddies, wind-driven
+flow and errors. After the last fix, the tide is a 7-day prediction for the glider's last position.
+Dives longer than 12 h are left out, because surfacings are missing from the files there.
+
+**"Accounts for" percentage.** The drop in the variance of the measured current (both components, mean
+removed) when the predicted tide is subtracted.
+
+**What to keep in mind.** The glider averages over the depths it dives through and the model over the
+full depth, so they differ where the glider does not reach the bottom or where internal tides are
+strong. The model is least certain near coasts and over steep or poorly mapped bottom.
+
+**Moon phase.** Semidiurnal tides (M2, S2) are strongest near new and full moon. Diurnal tides (K1, O1)
+are strongest when the Moon is farthest north or south of the equator. Near the solstices the two
+happen together, so in December and June all tides peak near new and full moon; near the equinoxes
+they do not.
 
 ## Satellite SST and chlorophyll
 

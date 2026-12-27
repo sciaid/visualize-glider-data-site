@@ -134,9 +134,18 @@ data stay on the site as last built.
 python scripts/update_gliders.py
 ```
 
-It runs `echo_ad2.py`, `solocam_tbd.py`, `glider_health.py` and `realtime_tbd.py` with `--all` (one
-failing does not stop the others). Then commit `echo/`, `camera/`, `health/`, `realtime/` and
-`cache/` and push. Needs `pip install dbdreader gsw`.
+It runs `echo_ad2.py`, `solocam_tbd.py`, `glider_health.py`, `realtime_tbd.py` and `tides_cats.py` with
+`--all` (one failing does not stop the others). Then commit `echo/`, `camera/`, `health/`, `realtime/`,
+`tides/` and `cache/` and push. Needs `pip install dbdreader gsw pygeomag pyTMD`.
+
+### Tides (Antarctic gliders)
+
+`tides_cats.py` predicts the tide along each active glider's track south of 60°S. It needs the tide
+model once: download `CATS2008_v2023.nc` (1.8 GB) from
+[USAP-DC](https://www.usap-dc.org/view/dataset/601772) and put it at `tide_model/CATS2008_v2023.nc` in
+the repository folder. Git ignores `tide_model/`. The first run cuts out the area around the gliders,
+and later runs read only that; the large file is needed again only if a glider leaves the area.
+Without the model the step prints a note and the rest runs as usual.
 
 
 ### Echosounder layer (Nortek Signature 100, real-time)

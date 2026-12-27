@@ -9,11 +9,12 @@ deployment folder in the active-gliders folder (gliders.local.json):
   2. solocam_tbd.py --all    camera images and free space      -> camera/
   3. glider_health.py --all  battery, hull, instruments, GPS   -> health/
   4. realtime_tbd.py --all   real-time curtain grids           -> realtime/
+  5. tides_cats.py --all     tides along Antarctic tracks      -> tides/
 
-Then commit echo/, camera/, health/, realtime/ and cache/ (GitHub Desktop) and push; the site
+Then commit echo/, camera/, health/, realtime/, tides/ and cache/ (GitHub Desktop) and push; the site
 rebuilds on GitHub. One step failing does not stop the others.
 
-Requirements: pip install dbdreader gsw numpy netCDF4
+Requirements: pip install dbdreader gsw numpy netCDF4 pygeomag pyTMD
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-STEPS = ["echo_ad2.py", "solocam_tbd.py", "glider_health.py", "realtime_tbd.py"]
+STEPS = ["echo_ad2.py", "solocam_tbd.py", "glider_health.py", "realtime_tbd.py", "tides_cats.py"]
 
 
 def main(argv=None):
@@ -34,7 +35,7 @@ def main(argv=None):
         if r.returncode:
             failed.append(step)
     print("\nDone." + (f" These steps failed: {', '.join(failed)}" if failed else
-                       " Commit echo/, camera/, health/, realtime/ and cache/, then push."))
+                       " Commit echo/, camera/, health/, realtime/, tides/ and cache/, then push."))
     return 1 if failed else 0
 
 
