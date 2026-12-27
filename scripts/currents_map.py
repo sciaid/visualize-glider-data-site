@@ -106,7 +106,7 @@ HTML = r"""<!DOCTYPE html>
 
   let C;
   try { C = await fetch('../currents/currents.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw 0; return r.json(); }); }
-  catch (e) { C = { gliders: [], notes: ['Current data are not available yet (they are made by the daily site build).'] }; }
+  catch (e) { C = { gliders: [], notes: ['Current data are not available yet (they are made by the site build).'] }; }
   const G = C.gliders || [];
   const fmtT = s => new Date(s * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -207,6 +207,8 @@ HTML = r"""<!DOCTYPE html>
         if (gr.u[c] != null && gr.v[c] != null) arrow(arrowsHfr, gr.lat0 + r * gr.dlat, gr.lon0 + q * gr.dlon, gr.u[c], gr.v[c], Math.abs(gr.dlat), HFR_COLOR);
       }
     });
+    const failed = (C.notes || []).filter(n => /HF radar failed/.test(n)).map(n => n.split(':')[0]);
+    if (failed.length) notes.push(`${failed.join(', ')}: could not be downloaded for this build`);
     document.getElementById('hfrNote').textContent = notes.length ? notes.join(' · ') :
       'None near the gliders that are out (HF radar covers the US West Coast only).';
   }
@@ -423,7 +425,7 @@ HTML = r"""<!DOCTYPE html>
     if (srcs.length) src.push('Glider-measured: ' + srcs.map(esc).join('; ') + '.'); }
   ['sst', 'ssta', 'sstw', 'chl', 'ice'].forEach(v => { const g = G.find(g => g.sat && g.sat[v]); if (g) src.push(`${v === 'sstw' ? 'Model SST' : v === 'ice' ? 'Sea ice' : v === 'ssta' ? 'SST anomaly' : 'Satellite'}: <a href="${g.sat[v].url}" target="_blank">${esc(g.sat[v].source)}</a>.`); });
   if (SP) src.push(`Other gliders: <a href="${SP.url}" target="_blank">${esc(SP.source)}</a> (<a href="${SP.doi}" target="_blank">Rudnick 2016</a>).`);
-  if (C.made) src.push(`Updated ${esc(C.made)} by the daily site build.`);
+  if (C.made) src.push(`Updated ${esc(C.made)} by the site build.`);
   document.getElementById('sources').innerHTML = src.join('<br>');
 
   dayEl.oninput = depthEl.oninput = drawModel;

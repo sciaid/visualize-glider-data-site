@@ -1007,17 +1007,25 @@ __PLOTLY__
   }
   const CMAPS = __CMAPS__;
   const f32 = b64 => { const s = atob(b64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); };
-  const NP = D.nProf, ND = D.nDepth, X = f32(D.x), Y = f32(D.y);
+  // km east/north: the data files use 111.32 cos(lat) and 110.57 km per degree; rescaled here to the
+  // WGS84 lengths at the deployment's mean latitude (up to 0.8 % longer north-south near 63°S).
+  const [KX, KY] = (() => { const la = D.lat.reduce((a, b) => a + b, 0) / D.lat.length * Math.PI / 180, c = Math.cos;
+    return [(111.41284 * c(la) - 0.0935 * c(3 * la) + 0.000118 * c(5 * la)) / (111.32 * c(la)),
+            (111.132954 - 0.559822 * c(2 * la) + 0.001175 * c(4 * la)) / 110.57]; })();
+  const kmx = a => a.map(v => v == null ? v : v * KX), kmy = a => a.map(v => v == null ? v : v * KY);
+  const UNITS = { degree_celsius: '°C', degrees_c: '°C', celsius: '°C', 'ug l-1': 'µg L⁻¹', 'umol l-1': 'µmol L⁻¹' };
+  D.vars.forEach(v => { v.units = UNITS[String(v.units).trim().toLowerCase()] || v.units; });
+  const NP = D.nProf, ND = D.nDepth, X = kmx(f32(D.x)), Y = kmy(f32(D.y));
   D.vars.forEach(v => { v.arr = f32(v.data); delete v.data; v.cmin = null; v.cmax = null; });
   // Echosounder layer: its own profiles (time, position, depth bins), drawn on the same track.
   const E = D.echo ? { np: D.echo.nProf, nd: D.echo.nDepth, depth: D.echo.depth, time: D.echo.time,
-                       lat: D.echo.lat, lon: D.echo.lon, X: f32(D.echo.x), Y: f32(D.echo.y),
+                       lat: D.echo.lat, lon: D.echo.lon, X: kmx(f32(D.echo.x)), Y: kmy(f32(D.echo.y)),
                        timesISO: D.echo.time.map(s => new Date(s * 1000).toISOString()), meta: D.echo.meta || {},
                        vars: D.echo.vars.map(v => Object.assign(v, { arr: f32(v.data), data: undefined, cmin: null, cmax: null, echo: true })) } : null;
   const ALLV = E ? D.vars.concat(E.vars) : D.vars;     // st.v indexes this list
   // Real-time deployments carry their individual samples (as transmitted): the points style plots those.
   const S = D.samples ? { n: D.samples.n, t0: D.samples.t0, t: f32(D.samples.t), d: f32(D.samples.depth),
-                          x: f32(D.samples.x), y: f32(D.samples.y), p: f32(D.samples.prof),
+                          x: kmx(f32(D.samples.x)), y: kmy(f32(D.samples.y)), p: f32(D.samples.prof),
                           v: D.samples.vars.map(b => b ? f32(b) : null) } : null;
   const sTime = q => S.t0 + S.t[q];
   const fmtT = s => new Date(s * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
@@ -1032,6 +1040,8 @@ __PLOTLY__
   const B = D.bathy || null;
   let BZ = null, BOTTOM = null, LAND_SCALE = 1;
   if (B) {
+    B.x = kmx(B.x); B.y = kmy(B.y);
+    if (B.coast) B.coast = { x: kmx(B.coast.x), y: kmy(B.coast.y) };
     BZ = f32(B.z); BOTTOM = f32(B.bottom);
     const dataMax = D.depth[ND - 1], span = Math.max(dataMax, B.maxDepth);
     LAND_SCALE = B.maxLand > 0 ? Math.min(1, 0.12 * span / B.maxLand) : 1;

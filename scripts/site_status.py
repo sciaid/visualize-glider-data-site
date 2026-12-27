@@ -55,7 +55,7 @@ def main(argv=None):
     badges = [badge("site updated", pacific(now), "blue")]
     notes, problems = [], []
 
-    # newest glider data on the DAC
+    # newest glider data: on the DAC ...
     newest = None
     for dep, m in manifest.items():
         try:
@@ -64,13 +64,20 @@ def main(argv=None):
             continue
         if newest is None or t > newest[0]:
             newest = (t, dep, m.get("mode", ""))
+    # ... or from a glider's own files, when those are newer (entries built with them)
+    for e in load(data_dir / "index.json") or []:
+        times = "glider files" in str(e.get("dataSource", "")) and (load(data_dir / f"{e['name']}.json") or {}).get("time")
+        if times:
+            t = dt.datetime.fromtimestamp(times[-1], dt.timezone.utc)
+            if newest is None or t > newest[0]:
+                newest = (t, e["name"], "glider files")
     if newest:
         age = (now - newest[0]).total_seconds() / 86400
         color = "brightgreen" if age < 1 else "yellow" if age < 3 else "lightgrey"
         badges.append(badge("newest glider data", pacific(newest[0]), color,
-                            link="realtime.qmd" if newest[2] == "realtime" else "deployments.qmd"))
+                            link="deployments.qmd" if newest[2] == "delayed" else "realtime.qmd"))
     if newest:
-        notes.append(f"newest data from {newest[1]} ({'real-time' if newest[2] == 'realtime' else 'delayed-mode'})")
+        notes.append(f"newest data from {newest[1]} ({ {'realtime': 'real-time, Glider DAC', 'glider files': "the glider's own files"}.get(newest[2], 'delayed-mode') })")
     checked_note = None
     if status.get("checked"):
         try:
