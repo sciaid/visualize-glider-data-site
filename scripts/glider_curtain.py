@@ -938,6 +938,9 @@ __PLOTLY__
   <div class="row2"><input type="number" id="cmin" step="any"> to <input type="number" id="cmax" step="any"></div>
   <button class="link" id="auto">Reset to 1st–99th percentile</button>
 
+  <h2>Under cursor</h2>
+  <div id="readout" class="muted">Hover over the curtain or the section.</div>
+
   <h2>Date window</h2>
   <div class="muted" id="winLabel"></div>
   <input type="range" id="w0" min="0" value="0">
@@ -976,8 +979,6 @@ __PLOTLY__
   <label class="line">Colour by <select id="tsBy"></select></label>
   <div class="muted">Points from the date window. Grey lines: σθ (EOS-80).</div>
 
-  <h2>Under cursor</h2>
-  <div id="readout" class="muted">Hover over the curtain or the section.</div>
 </aside>
 <main><div id="c3d"></div><div id="ts"></div><div id="c2d"></div></main>
 </div>
