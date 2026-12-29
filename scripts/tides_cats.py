@@ -279,7 +279,13 @@ HTML = """```{=html}
       { responsive: true, displaylogo: false });
   }
   sel.addEventListener('change', () => show(sel.value));
-  show(sel.value);
+  // The section starts collapsed (<details id="tidesBox">). A Plotly plot drawn while hidden gets
+  // the wrong size, so draw it when the section is first opened.
+  const box = document.getElementById('tidesBox');
+  if (!box) { show(sel.value); return; }
+  let drawn = false;
+  box.addEventListener('toggle', () => { if (box.open && !drawn) { drawn = true; show(sel.value); } });
+  if (box.open) { drawn = true; show(sel.value); }
 })();
 </script>
 ```
