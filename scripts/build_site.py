@@ -537,13 +537,24 @@ def tides_block(index):
     except Exception as exc:                                    # a bad tides file must not stop the build
         print(f"  tides: skipped ({exc})")
         return ""
+    n = sum(1 for n in out_now if (ROOT / "tides" / f"{n}_tides.nc").exists())
+    # collapsed by default: the heading stays (for the page contents and #tides-and-currents links),
+    # the text and plot open with a click; the plot is drawn when the section is first opened
     return "" if not html else f"""## Tides and currents (Antarctic gliders) {{#tides-and-currents}}
+
+```{{=html}}
+<details id="tidesBox" class="td-box"><summary><span class="td-show">Show</span><span class="td-hide">Hide</span> tides and currents ({n} glider{'s' if n != 1 else ''})</summary>
+```
 
 Predicted tide at each glider and the current the glider measured on every dive. Click *Measured minus
 tide* in the legend to see what is left once the tide is taken out. See
 [Methods](methods.qmd#tides-and-currents).
 
 {html}
+
+```{{=html}}
+</details>
+```
 """
 
 

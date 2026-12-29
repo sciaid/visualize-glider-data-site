@@ -238,6 +238,10 @@ HTML = """```{=html}
 <div id="tdPlot" style="height:760px"></div>
 <style>
   .td-bar { margin:4px 0 6px; font-size:.95em; } .td-bar select { margin:0 12px 0 4px; }
+  .td-box > summary { cursor:pointer; font-weight:600; color:#1f5f9e; padding:6px 0; }
+  .td-box > summary:hover { text-decoration:underline; }
+  .td-box[open] > summary { margin-bottom:6px; }
+  .td-box .td-hide, .td-box[open] .td-show { display:none; } .td-box[open] .td-hide { display:inline; }
 </style>
 <script>window.Plotly || document.write('<script src="viewer/plotly-basic.min.js"><\\/script>');</script>
 <script>
@@ -279,7 +283,15 @@ HTML = """```{=html}
       { responsive: true, displaylogo: false });
   }
   sel.addEventListener('change', () => show(sel.value));
-  show(sel.value);
+  // The section starts collapsed (<details id="tidesBox">). A Plotly plot drawn while hidden gets
+  // the wrong size, so draw it when the section is first opened; a link to #tides-and-currents
+  // opens it.
+  const box = document.getElementById('tidesBox');
+  if (!box) { show(sel.value); return; }
+  let drawn = false;
+  box.addEventListener('toggle', () => { if (box.open && !drawn) { drawn = true; show(sel.value); } });
+  const openFromHash = () => { if (location.hash === '#tides-and-currents') box.open = true; };
+  window.addEventListener('hashchange', openFromHash); openFromHash();
 })();
 </script>
 ```
