@@ -610,6 +610,9 @@ def write_realtime(index, data_dir, health=None):
     head = ("| Deployment | Region | Project | Start | Data through | Days since last data | Last position | Profiles |\n"
             "|---|---|---|---|---|---|---|---|\n")
     body = (head + "\n".join(rows)) if rows else f"No glider has sent data in the last {OUT_NOW_DAYS} days."
+    out_title, out_anchor = "Out now: real-time datasets", "out-now-real-time-datasets"
+    out_body = (folded(out_title, out_anchor, f"real-time datasets ({len(rows)})", body, "outNowBox") if rows
+                else f"## {out_title} {{#{out_anchor}}}\n\n{body}\n")
     gone_body = folded("Recently recovered: delayed-mode data not yet published",
                        "recently-recovered-delayed-mode-data-not-yet-published",
                        f"recently recovered gliders ({len(gone)})", f"""\
@@ -647,10 +650,7 @@ See [Methods](methods.qmd#ocean-currents-on-the-real-time-map) for the sources.
         style="width:100%; height:78vh; border:1px solid #e2e0db; border-radius:6px;"></iframe>
 
 {tides_block(index)}
-## Out now: real-time datasets
-
-{body}
-
+{out_body}
 {gone_body}
 {FOLD_ASSETS}""", encoding="utf-8")
 
