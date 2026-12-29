@@ -529,6 +529,42 @@ def health_summaries(max_age_days=None, dac_last=None):
     return out
 
 
+# Look and behaviour of the sections folded() makes; once per page, after the last of them.
+FOLD_ASSETS = """```{=html}
+<style>
+  .fold > summary { cursor:pointer; font-weight:600; color:#1f5f9e; padding:6px 0; }
+  .fold > summary:hover { text-decoration:underline; }
+  .fold[open] > summary { margin-bottom:6px; }
+  .fold .fold-hide, .fold[open] .fold-show { display:none; } .fold[open] .fold-hide { display:inline; }
+</style>
+<script>
+(function () {   // a link to a folded section's heading (#...) opens it
+  const open = () => { const h = location.hash.slice(1);
+    document.querySelectorAll('details.fold').forEach(d => { if (h && d.dataset.section === h) d.open = true; }); };
+  window.addEventListener('hashchange', open); open();
+})();
+</script>
+```
+"""
+
+
+def folded(title, anchor, label, body, box_id):
+    """A page section that starts collapsed: the heading stays (page contents, #anchor links) and a
+    "Show <label>" line under it opens the body (markdown)."""
+    return f"""## {title} {{#{anchor}}}
+
+```{{=html}}
+<details id="{box_id}" class="fold" data-section="{anchor}"><summary><span class="fold-show">Show</span><span class="fold-hide">Hide</span> {label}</summary>
+```
+
+{body}
+
+```{{=html}}
+</details>
+```
+"""
+
+
 def tides_block(index):
     """The "Tides and currents" part of realtime.qmd: tides/ files of gliders out now, "" if none."""
     out_now = [e["name"] for e in index if e.get("outNow")]
@@ -538,24 +574,15 @@ def tides_block(index):
         print(f"  tides: skipped ({exc})")
         return ""
     n = sum(1 for n in out_now if (ROOT / "tides" / f"{n}_tides.nc").exists())
-    # collapsed by default: the heading stays (for the page contents and #tides-and-currents links),
-    # the text and plot open with a click; the plot is drawn when the section is first opened
-    return "" if not html else f"""## Tides and currents (Antarctic gliders) {{#tides-and-currents}}
-
-```{{=html}}
-<details id="tidesBox" class="td-box"><summary><span class="td-show">Show</span><span class="td-hide">Hide</span> tides and currents ({n} glider{'s' if n != 1 else ''})</summary>
-```
-
+    if not html:
+        return ""
+    return folded("Tides and currents (Antarctic gliders)", "tides-and-currents",
+                  f"tides and currents ({n} glider{'s' if n != 1 else ''})", f"""\
 Predicted tide at each glider and the current the glider measured on every dive. Click *Measured minus
 tide* in the legend to see what is left once the tide is taken out. See
 [Methods](methods.qmd#tides-and-currents).
 
-{html}
-
-```{{=html}}
-</details>
-```
-"""
+{html}""", "tidesBox")
 
 
 def write_realtime(index, data_dir, health=None):
@@ -583,12 +610,13 @@ def write_realtime(index, data_dir, health=None):
     head = ("| Deployment | Region | Project | Start | Data through | Days since last data | Last position | Profiles |\n"
             "|---|---|---|---|---|---|---|---|\n")
     body = (head + "\n".join(rows)) if rows else f"No glider has sent data in the last {OUT_NOW_DAYS} days."
-    gone_body = (f"""## Recently recovered: delayed-mode data not yet published
-
+    gone_body = folded("Recently recovered: delayed-mode data not yet published",
+                       "recently-recovered-delayed-mode-data-not-yet-published",
+                       f"recently recovered gliders ({len(gone)})", f"""\
 These gliders have sent no data for over {OUT_NOW_DAYS} days, so they are no longer on the map; their
 real-time (provisional) data stay here until the delayed-mode data are published on the Glider DAC.
 
-""" + head + "\n".join(gone) + "\n") if gone else ""
+""" + head + "\n".join(gone), "recoveredBox") if gone else ""
     (ROOT / "realtime.qmd").write_text(f"""---
 title: "Real-time deployments"
 page-layout: full
@@ -623,7 +651,8 @@ See [Methods](methods.qmd#ocean-currents-on-the-real-time-map) for the sources.
 
 {body}
 
-{gone_body}""", encoding="utf-8")
+{gone_body}
+{FOLD_ASSETS}""", encoding="utf-8")
 
 
 def write_status(status, index):
